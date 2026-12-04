@@ -313,6 +313,9 @@ export const TDU_ORGANIZATION_UNITS: OrganizationUnit[] = [
     aliases: [
       'trung tam khao thi va dam bao chat luong',
       'trung tam khao thi & dam bao chat luong',
+      'trung tam kiem tra va dam bao chat luong giao duc',
+      'trung tam kiem tra & dam bao chat luong giao duc',
+      'kiem tra va dam bao chat luong',
       'trung tam khao thi & dbcl',
       'trung tam khao thi',
       'khao thi',

@@ -42,6 +42,14 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = ({
   const [trangThai, setTrangThai] = useState<DataQuality>('hop_le');
   const [dotThanhToan, setDotThanhToan] = useState('Đợt 1 - Học kỳ 2 (2023 - 2024)');
 
+  // Số TC chỉ áp dụng cho Giờ giảng đào tạo hoặc Đồ án môn học (DAC1/DAC2) trong Công tác khác
+  const editingMaCV =
+    editingRecord && 'maCV' in editingRecord ? String(editingRecord.maCV || '').trim().toUpperCase() : '';
+  const isTinChiAllowed =
+    phongBanQuanLy === 'dao_tao' ||
+    ['DAC1', 'DAC2'].includes(editingMaCV) ||
+    loaiHoatDong.toLowerCase().includes('đồ án môn học');
+
   // Dynamic calculations for teaching hours
   const tongTietQC = Number(((soTietLT * 1.0 + soTietTH * 0.7) * heSoLop).toFixed(2));
   const tongTienThuLao = Math.round(tongTietQC * donGiaTiet);
@@ -130,7 +138,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = ({
       loaiHoatDong,
       tenHocPhan,
       maLopHocPhan,
-      soTinChi,
+      soTinChi: isTinChiAllowed ? soTinChi : 0,
       soTietLT,
       soTietTH,
       heSoLop,
@@ -235,7 +243,15 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = ({
               </label>
               <select
                 value={phongBanQuanLy}
-                onChange={(e) => setPhongBanQuanLy(e.target.value as DepartmentUnit)}
+                onChange={(e) => {
+                  const nextDept = e.target.value as DepartmentUnit;
+                  setPhongBanQuanLy(nextDept);
+                  if (nextDept !== 'dao_tao' && !['DAC1', 'DAC2'].includes(editingMaCV)) {
+                    setSoTinChi(0);
+                  } else if (nextDept === 'dao_tao' && soTinChi === 0) {
+                    setSoTinChi(3);
+                  }
+                }}
                 className="w-full h-8 px-2.5 border border-slate-300 rounded text-slate-800 bg-white focus:outline-none focus:border-[#005325]"
               >
                 <option value="dao_tao">Thanh toán giờ giảng (Phòng Đào tạo)</option>
@@ -331,12 +347,25 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = ({
               <label className="block text-slate-700 font-medium mb-1">Số tín chỉ</label>
               <input
                 type="number"
-                min="1"
+                min={isTinChiAllowed ? 1 : 0}
                 max="10"
-                value={soTinChi}
+                disabled={!isTinChiAllowed}
+                value={isTinChiAllowed ? soTinChi : 0}
                 onChange={(e) => setSoTinChi(Number(e.target.value))}
-                className="w-full h-8 px-2 border border-slate-300 rounded text-slate-800"
+                title={
+                  isTinChiAllowed
+                    ? 'Nhập số tín chỉ'
+                    : 'Chỉ áp dụng cho Giờ giảng hoặc Đồ án môn học (DAC1, DAC2)'
+                }
+                className={`w-full h-8 px-2 border border-slate-300 rounded ${
+                  isTinChiAllowed ? 'text-slate-800 bg-white' : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                }`}
               />
+              {!isTinChiAllowed && (
+                <p className="text-[10px] text-slate-400 mt-0.5 leading-tight">
+                  Khóa — chỉ dùng cho ĐAMH (DAC1/DAC2)
+                </p>
+              )}
             </div>
 
             <div>

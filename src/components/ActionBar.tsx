@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Plus,
   Download,
@@ -26,7 +26,7 @@ interface ActionBarProps {
   currentPage: number;
   onPageChange: (page: number) => void;
   onAddNew: () => void;
-  onDownloadTemplate: () => void;
+  onDownloadTemplate: (templateDept?: DepartmentUnit) => void;
   onImportExcel: () => void;
   onImportAppendExcel: () => void;
   onExportDataTemplate: () => void;
@@ -35,6 +35,8 @@ interface ActionBarProps {
   onClearData: () => void;
   selectedDepartment: DepartmentUnit;
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
+  otherDutiesTab?: 'tong_quat' | 'khoa_quan_ly';
+  templateFacultyLabel?: string;
 }
 
 export const ActionBar: React.FC<ActionBarProps> = ({
@@ -56,6 +58,8 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   onClearData,
   selectedDepartment,
   nckhTab = 'all',
+  otherDutiesTab = 'tong_quat',
+  templateFacultyLabel = 'all',
 }) => {
   const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize));
 
@@ -69,7 +73,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
         };
       case 'khao_thi':
         return {
-          title: 'Coi thi, Chấm thi, Ra đề (Ra đề tự luận/TN, coi thi kết thúc HP, chấm bài thi)',
+          title: 'Coi thi, Chấm thi, Ra đề — Chuyên viên TT Khảo thí & ĐBCL nhập liệu',
           badge: 'Coi thi, Chấm thi, Ra đề',
           templateName: 'Khảo thí',
         };
@@ -81,7 +85,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
         };
       case 'tuyen_sinh':
         return {
-          title: 'Công tác tuyển sinh (Tư vấn tuyển sinh THPT, tư vấn hướng nghiệp)',
+          title: 'Công tác tuyển sinh — Chuyên viên Phòng Tuyển sinh & Truyền thông nhập liệu',
           badge: 'Công tác tuyển sinh',
           templateName: 'Tuyển sinh',
         };
@@ -107,7 +111,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
         };
       case 'co_van_hoc_tap':
         return {
-          title: 'Cố vấn học tập (Quản lý lớp sinh viên, cố vấn học vụ, theo dõi tiến độ đào tạo)',
+          title: 'Cố vấn học tập — Phòng Công tác chính trị - Quản lý sinh viên nhập liệu',
           badge: 'Cố vấn học tập',
           templateName: 'CVHT',
         };
@@ -128,52 +132,66 @@ export const ActionBar: React.FC<ActionBarProps> = ({
 
   const deptInfo = getDepartmentInfo();
   const templateFileName = getDepartmentTemplateFileName(selectedDepartment, nckhTab);
+  const isOtherGeneralView = selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'tong_quat';
 
   return (
     <div className="bg-white border-b border-[#e2e8f0] px-3 py-1.5 select-none sticky top-0 z-20 shadow-2xs">
       <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
         {/* Buttons Toolbar: Single-line compact layout */}
         <div className="flex items-center flex-nowrap gap-1.5 text-[11.5px] font-medium shrink-0">
-          {/* Button 1: Thêm mới (TDU Green Primary) */}
-          <button
-            onClick={onAddNew}
-            className="h-[30px] px-2.5 bg-[#005325] hover:bg-[#00421e] text-white rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            <span>Thêm mới</span>
-          </button>
+          {!isOtherGeneralView && (
+            <>
+              {/* Button 1: Thêm mới (TDU Green Primary) */}
+              <button
+                onClick={onAddNew}
+                className="h-[30px] px-2.5 bg-[#005325] hover:bg-[#00421e] text-white rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>Thêm mới</span>
+              </button>
 
-          {/* Button 2: Mẫu import (Tải file mẫu Excel chuẩn) */}
-          <a
-            href={`/templates/${templateFileName}`}
-            download={templateFileName}
-            onClick={onDownloadTemplate}
-            className="h-[30px] px-2.5 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0 no-underline bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200"
-            title={`Tải file Excel mẫu import dành cho ${deptInfo.badge}`}
-          >
-            <Download className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Mẫu import</span>
-          </a>
+              {/* Button 2: Mẫu import (Bấm vào tab nào tải thẳng mẫu Excel của tab đó) */}
+              <a
+                href={`/templates/${templateFileName}`}
+                download={templateFileName}
+                onClick={(e) => {
+                  e.preventDefault();
+                  onDownloadTemplate();
+                }}
+                className="h-[30px] px-2.5 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0 no-underline bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200"
+                title={`Tải file Excel mẫu đã điền sẵn danh sách GV (${
+                  templateFacultyLabel === 'all' ? 'Toàn trường' : templateFacultyLabel
+                }) dành cho ${
+                  selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'khoa_quan_ly'
+                    ? 'Khoa quản lý'
+                    : deptInfo.badge
+                }`}
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Mẫu import</span>
+              </a>
 
-          {/* Button 3: Nhập liệu từ Excel */}
-          <button
-            onClick={onImportExcel}
-            className="h-[30px] px-2.5 bg-blue-50 hover:bg-blue-100/80 text-blue-700 border border-blue-200 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
-            title="Tải lên file Excel mới (kiểm tra định dạng, trùng lặp và tính toán số giờ)"
-          >
-            <Upload className="w-3.5 h-3.5 text-blue-600" />
-            <span>Nhập liệu Excel</span>
-          </button>
+              {/* Button 3: Nhập liệu từ Excel */}
+              <button
+                onClick={onImportExcel}
+                className="h-[30px] px-2.5 bg-blue-50 hover:bg-blue-100/80 text-blue-700 border border-blue-200 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+                title="Tải lên file Excel mới (kiểm tra định dạng, trùng lặp và tính toán số giờ)"
+              >
+                <Upload className="w-3.5 h-3.5 text-blue-600" />
+                <span>Nhập liệu Excel</span>
+              </button>
 
-          {/* Button 4: Nhập liệu bổ sung từ Excel */}
-          <button
-            onClick={onImportAppendExcel}
-            className="h-[30px] px-2.5 bg-indigo-50 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
-            title="Nhập bổ sung thêm các bản ghi từ file Excel mà không xóa dữ liệu đang có"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Nhập bổ sung</span>
-          </button>
+              {/* Button 4: Nhập liệu bổ sung từ Excel */}
+              <button
+                onClick={onImportAppendExcel}
+                className="h-[30px] px-2.5 bg-indigo-50 hover:bg-indigo-100/80 text-indigo-700 border border-indigo-200 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+                title="Nhập bổ sung thêm các bản ghi từ file Excel mà không xóa dữ liệu đang có"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Nhập bổ sung</span>
+              </button>
+            </>
+          )}
 
           {/* Button 5: Xuất dữ liệu Excel */}
           <button

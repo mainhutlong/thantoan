@@ -1,6 +1,7 @@
 import React from 'react';
 import { Search, RotateCcw } from 'lucide-react';
 import { DataQuality, DepartmentUnit } from '../types';
+import { TDU_ORGANIZATION_UNITS } from '../data/personnelCatalog';
 
 export interface FilterState {
   faculty: string;
@@ -67,14 +68,11 @@ export const FilterSection: React.FC<FilterSectionProps> = ({
               className="w-full h-[34px] px-2.5 pr-7 border border-[#cbd5e1] rounded-lg bg-white text-slate-800 text-[12.5px] appearance-none focus:outline-none focus:border-[#005325] focus:ring-1 focus:ring-[#005325] transition-colors truncate font-normal"
             >
               <option value="all">-- Tất cả Khoa / Bộ môn --</option>
-              <option value="Khoa Công nghệ thông tin">Khoa Công nghệ thông tin</option>
-              <option value="Khoa Dược - Điều dưỡng">Khoa Dược - Điều dưỡng</option>
-              <option value="Khoa Kinh tế - Quản trị kinh doanh">Khoa Kinh tế - Quản trị KD</option>
-              <option value="Khoa Luật">Khoa Luật</option>
-              <option value="Khoa Ngoại ngữ">Khoa Ngoại ngữ</option>
-              <option value="Khoa Sinh học ứng dụng">Khoa Sinh học ứng dụng</option>
-              <option value="Khoa Du lịch">Khoa Du lịch</option>
-              <option value="Bộ môn GDTC & QP">Bộ môn GDTC & QP</option>
+              {TDU_ORGANIZATION_UNITS.filter((u) => u.category === 'khoi_khoa').map((facultyUnit) => (
+                <option key={facultyUnit.id} value={facultyUnit.name}>
+                  {facultyUnit.name}
+                </option>
+              ))}
             </select>
             <div className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-500">
               <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">

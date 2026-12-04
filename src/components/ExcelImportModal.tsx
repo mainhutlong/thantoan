@@ -14,11 +14,18 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { TeachingRecord, AppMode, PaymentRuleConfig, DepartmentUnit } from '../types';
-import { generateDepartmentExcelTemplate, stripAcademicTitle } from '../utils/excelTemplateGenerator';
-import { findJobDutyByCode, calculateDutyHours } from '../data/jobDutyCatalog';
+import { downloadDepartmentExcelTemplateLive, stripAcademicTitle } from '../utils/excelTemplateGenerator';
+import {
+  INITIAL_JOB_DUTIES,
+  JobDutyItem,
+  findJobDutyByCode,
+  calculateDutyHours,
+  calculateAdvisorHours,
+} from '../data/jobDutyCatalog';
 import {
   TDU_ORGANIZATION_UNITS,
   findOrganizationUnit,
+  findPersonnelByCode,
   validatePersonnelBySelectedUnit,
   PersonnelRowValidationResult,
   OrganizationUnit,
@@ -32,10 +39,30 @@ interface ValidationError {
   type: 'error' | 'warning' | 'duplicate';
 }
 
+interface OtherDutyRowError {
+  rowNumber: number;
+  maGV: string;
+  hoTen: string;
+  maCV: string;
+  reason: string;
+  note: string;
+}
+
+const OTHER_DUTY_DEPTS: DepartmentUnit[] = [
+  'khao_thi',
+  'tuyen_sinh',
+  'co_van_hoc_tap',
+  'cong_tac_khac',
+  'do_an',
+];
+
 interface ExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onImportTeaching: (records: TeachingRecord[], isAppend: boolean) => void;
+  onImportTeaching: (
+    records: TeachingRecord[],
+    isAppend: boolean
+  ) => void | Promise<{ success: boolean; inserted?: number; message?: string } | void>;
   isAppendMode: boolean;
   appMode: AppMode;
   currentRecords: TeachingRecord[];
@@ -45,6 +72,7 @@ interface ExcelImportModalProps {
   currentPeriodName?: string;
   onDownloadTemplate?: () => void;
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
+  targetFaculty?: string;
 }
 
 export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
@@ -59,6 +87,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   currentPeriodName = 'Học kỳ 1 2026-2027',
   onDownloadTemplate,
   nckhTab = 'all',
+  targetFaculty = 'all',
 }) => {
   // 1. Quản lý Đơn vị đang stick chọn theo 4 Khối
   const [selectedUnitId, setSelectedUnitId] = useState<string>('pb_dao_tao');
@@ -74,6 +103,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   // 3. Quản lý Lỗi kiểm tra đơn vị và cảnh báo
   const [unitValidationErrors, setUnitValidationErrors] = useState<PersonnelRowValidationResult[]>([]);
+  const [otherDutyErrors, setOtherDutyErrors] = useState<OtherDutyRowError[]>([]);
+  const [otherDutyWarnings, setOtherDutyWarnings] = useState<OtherDutyRowError[]>([]);
+  const [skippedEmptyTemplateCount, setSkippedEmptyTemplateCount] = useState<number>(0);
   const [parsedRows, setParsedRows] = useState<any[]>([]);
   const [generalValidationErrors, setGeneralValidationErrors] = useState<ValidationError[]>([]);
   const [ignoreUnitErrors, setIgnoreUnitErrors] = useState<boolean>(false);
@@ -82,9 +114,35 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const [localAppendMode, setLocalAppendMode] = useState<boolean>(isAppendMode);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [downloadSuccess, setDownloadSuccess] = useState<boolean>(false);
+  const [isImporting, setIsImporting] = useState<boolean>(false);
+  const [importResult, setImportResult] = useState<{
+    importedCount: number;
+    errorCount: number;
+    errors: OtherDutyRowError[];
+    warnings: OtherDutyRowError[];
+    fileName: string;
+    message?: string;
+  } | null>(null);
 
-  // 4. Quản lý Ô / Dialog Xác nhận lần cuối trước khi Import
+  // 4. Quản lý Ô / Dialog Xác nhận lần cuối trước khi Import & Danh mục Mã CV từ MySQL
   const [isConfirmOpen, setIsConfirmOpen] = useState<boolean>(false);
+  const [sharedJobDuties, setSharedJobDuties] = useState<JobDutyItem[]>(INITIAL_JOB_DUTIES);
+
+  // Chế độ Công tác khác gọn nhẹ: không bắt chọn Khoa/Đơn vị, kiểm tra & báo cáo dòng đúng/sai ngay dưới nút Import
+  const isOtherDutyMode = OTHER_DUTY_DEPTS.includes(departmentUnit);
+
+  // Đồng bộ danh mục Mã CV dùng chung từ MySQL khi mở Import
+  useEffect(() => {
+    if (!isOpen) return;
+    fetch('/api/job-duties')
+      .then((res) => res.json())
+      .then((res) => {
+        if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+          setSharedJobDuties(res.data);
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
 
   // Đồng bộ props append mode
   useEffect(() => {
@@ -111,10 +169,15 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       setRawWorkbookData(null);
       setParsedRows([]);
       setUnitValidationErrors([]);
+      setOtherDutyErrors([]);
+      setOtherDutyWarnings([]);
+      setSkippedEmptyTemplateCount(0);
       setGeneralValidationErrors([]);
       setIgnoreUnitErrors(false);
       setFileError(null);
       setIsConfirmOpen(false);
+      setIsImporting(false);
+      setImportResult(null);
     }
   }, [isOpen]);
 
@@ -133,8 +196,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   // Map đơn vị stick chọn sang DepartmentUnit tương ứng cho việc tính thù lao & tải file mẫu
   const mappedDepartmentUnit: DepartmentUnit = useMemo(() => {
+    if (isOtherDutyMode) return departmentUnit;
     return currentSelectedUnit.mappedDeptUnit || 'dao_tao';
-  }, [currentSelectedUnit]);
+  }, [isOtherDutyMode, departmentUnit, currentSelectedUnit]);
 
   // Meta thông tin file mẫu
   const departmentMeta: { [key in DepartmentUnit]: { name: string; task: string; sample: string } } = {
@@ -207,16 +271,36 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const colHoTen = getCol(['hoten', 'hovaten', 'giangvien', 'tengiangvien'], 2);
       const colMaLop = getCol(['lop', 'malophocphan', 'malop', 'lophp', 'madetai', 'soissn', 'mabaibao', 'maseminar'], -1);
       const colThucGiang = getCol(
-        ['sogiothucgiang', 'thucgiang', 'giothucgiang', 'sogioquydoi', 'gioquydoi', 'tietquydoi', 'sogio', 'sotietqcquydoi'],
-        mappedDepartmentUnit === 'nckh' ? 6 : 8
+        ['sogiothucgiang', 'thucgiang', 'giothucgiang', 'sogioquydoi', 'gioquydoi', 'tietquydoi', 'sogio', 'sotietqcquydoi', 'sotietqctutinh', 'sotietdinhmucqc', 'sotietqc', 'gioqc'],
+        mappedDepartmentUnit === 'nckh' ? 6 : mappedDepartmentUnit === 'dao_tao' ? 8 : -1
       );
       const colLT = getCol(['tietlythuyet', 'tietlt', 'lythuyet', 'lt'], -1);
       const colTH = getCol(['tietthuchanh', 'tietth', 'thuchanh', 'th'], -1);
-      const colMaCV = getCol(['macv', 'macongviec', 'manhiemvu'], -1);
-      const colSoLuong = getCol(['soluong', 'soluongsv', 'sosinhvien', 'songay', 'soluot', 'sobai', 'sode'], -1);
-      const colKhoa = getCol(['donvi', 'khoabomon', 'khoa', 'bomon', 'phongban'], mappedDepartmentUnit === 'nckh' ? 4 : 13);
+      const colMaCV = getCol(['macv', 'macongviec', 'manhiemvu', 'macongtac'], -1);
+      const colSoLuong = getCol(
+        ['soluong', 'soluongsv', 'sosinhvienlop', 'sosinhvien', 'sisosinhvien', 'sisolop', 'siso', 'sosv', 'songay', 'soluot', 'sobai', 'sode', 'sl'],
+        -1
+      );
+      const colSiSoCVHT = getCol(
+        ['sosinhvienlop', 'sosinhvien', 'sisosinhvien', 'sisolop', 'siso', 'sosv', 'tongsv', 'tongsinhvien'],
+        colSoLuong
+      );
+      const colTinChi = getCol(['sotinchi', 'tinchi', 'sotc', 'tc'], -1);
+      const colXepLoai = getCol(['xeploai', 'loaicv', 'xeploaicovan', 'loaicvht', 'danhgia', 'ketqua'], -1);
+      const colSoHK = getCol(['sohocky', 'sohk', 'hocky', 'thoigiancovan'], -1);
+      const colLopCVHT = getCol(
+        ['lopphutrachcvht', 'lopphutrach', 'lopcvht', 'lopcovan', 'lopsinhvien', 'tenlop', 'malop', 'lophoc', 'dslop', 'lop'],
+        -1
+      );
+      const colSoNgay = getCol(['songaycongtac', 'songay'], -1);
+      const colKhoa = getCol(
+        ['donvi', 'khoabomon', 'khoa', 'bomon', 'phongban'],
+        mappedDepartmentUnit === 'nckh' ? 4 : mappedDepartmentUnit === 'dao_tao' ? 13 : -1
+      );
 
       const unitErrors: PersonnelRowValidationResult[] = [];
+      const otherErrors: OtherDutyRowError[] = [];
+      const otherWarnings: OtherDutyRowError[] = [];
       const generalErrors: ValidationError[] = [];
 
       const processed = rows.map((row: any, idx: number) => {
@@ -229,13 +313,165 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           (colMaLop !== -1 && row[colMaLop]) ||
             (mappedDepartmentUnit === 'nckh' ? `NCKH_${idx + 1}` : `HP_${idx + 1}`)
         ).trim();
-        const thucGiang = Number(row[colThucGiang]) || 0;
+        const thucGiang = colThucGiang !== -1 ? Number(row[colThucGiang]) || 0 : 0;
         const lt = Number(colLT !== -1 ? row[colLT] : 0) || 0;
         const th = Number(colTH !== -1 ? row[colTH] : 0) || 0;
         const rawMaCV = colMaCV !== -1 && row[colMaCV] ? String(row[colMaCV]).trim().toUpperCase() : '';
-        const rawSL = colSoLuong !== -1 ? Number(row[colSoLuong]) : 0;
-        const dutyItem = rawMaCV ? findJobDutyByCode(rawMaCV) : undefined;
-        const calculatedHours = dutyItem ? calculateDutyHours(rawMaCV, rawSL || 1) : 0;
+        const rawSLStr = colSoLuong !== -1 && row[colSoLuong] !== undefined && row[colSoLuong] !== null ? String(row[colSoLuong]).trim() : '';
+        const rawSL = rawSLStr !== '' ? Number(rawSLStr) : 0;
+        const rawTCStr = colTinChi !== -1 && row[colTinChi] !== undefined && row[colTinChi] !== null ? String(row[colTinChi]).trim() : '';
+        const rawTCInput = rawTCStr !== '' ? Number(rawTCStr) : 0;
+        const rawXL = colXepLoai !== -1 ? String(row[colXepLoai] || '').trim() : '';
+        const rawHK = colSoHK !== -1 ? Number(row[colSoHK]) : 1;
+        const effectiveMaCV =
+          rawMaCV ||
+          (mappedDepartmentUnit === 'tuyen_sinh'
+            ? 'CTTS'
+            : mappedDepartmentUnit === 'co_van_hoc_tap'
+            ? 'CVHT'
+            : '');
+        const dutyItem = effectiveMaCV ? findJobDutyByCode(effectiveMaCV, sharedJobDuties) : undefined;
+        const isCourseProjectDuty = Boolean(
+          dutyItem?.kieuTinh === 'CREDIT_MULTIPLIER' || ['DAC1', 'DAC2'].includes(effectiveMaCV)
+        );
+        const effectiveTC = mappedDepartmentUnit === 'dao_tao' || isCourseProjectDuty ? rawTCInput || 1 : 0;
+        const cvCalc = rawXL && rawSL > 0 ? calculateAdvisorHours(rawXL, rawSL, rawHK || 1).tongGio || 0 : 0;
+        const calculatedHours =
+          (dutyItem && rawSL > 0 ? calculateDutyHours(effectiveMaCV, rawSL, sharedJobDuties, effectiveTC || 1) : 0) || cvCalc;
+
+        if (mappedDepartmentUnit !== 'dao_tao' && !isCourseProjectDuty && rawTCInput > 0) {
+          generalErrors.push({
+            row: rowNum,
+            col: 'Số TC (ĐAMH)',
+            message: `Số TC chỉ áp dụng cho Đồ án môn học (DAC1, DAC2). Giá trị ${rawTCInput} ở mã "${effectiveMaCV || 'trống'}" đã bị khóa và bỏ qua.`,
+            type: 'warning',
+          });
+        }
+
+        // Chế độ Công tác khác: Không ép đối soát Khoa; kiểm tra chi tiết từng dòng để báo dòng đúng/sai + chú thích
+        if (isOtherDutyMode) {
+          const matchedStaff = findPersonnelByCode(rawMaGV);
+          const reasons: string[] = [];
+          const notes: string[] = [];
+
+          if (!rawMaGV) {
+            reasons.push('Thiếu Mã giảng viên');
+            notes.push('Nhập Mã giảng viên hợp lệ (VD: TDU0001).');
+          }
+          if (!rawHoTen) {
+            reasons.push('Thiếu Họ tên giảng viên');
+            notes.push('Điền đầy đủ Họ và tên giảng viên (hoặc chọn Mã GV để tự điền).');
+          }
+
+          if (mappedDepartmentUnit === 'co_van_hoc_tap' || effectiveMaCV === 'CVHT') {
+            const hasLopCol = colLopCVHT !== -1 || colMaLop !== -1;
+            const rawLop =
+              colLopCVHT !== -1
+                ? String(row[colLopCVHT] ?? '').trim()
+                : colMaLop !== -1
+                ? String(row[colMaLop] ?? '').trim()
+                : '';
+            const rawSiSoStr =
+              colSiSoCVHT !== -1 && row[colSiSoCVHT] !== undefined && row[colSiSoCVHT] !== null
+                ? String(row[colSiSoCVHT]).trim()
+                : '';
+            const rawSiSo = rawSiSoStr !== '' ? Number(rawSiSoStr) : 0;
+            const rawHKStr =
+              colSoHK !== -1 && row[colSoHK] !== undefined && row[colSoHK] !== null
+                ? String(row[colSoHK]).trim()
+                : '';
+            const rawHKNum = rawHKStr !== '' ? Number(rawHKStr) : 1;
+            const explicitHours = colThucGiang !== -1 ? Number(row[colThucGiang]) || 0 : 0;
+
+            if (hasLopCol && !rawLop) {
+              reasons.push('Thiếu Lớp phụ trách CVHT');
+              notes.push('Nhập tên lớp sinh viên cố vấn (VD: ĐHCNTT24A).');
+            }
+            if ((rawSiSoStr === '' || isNaN(rawSiSo) || rawSiSo <= 0) && explicitHours <= 0) {
+              reasons.push(rawSiSoStr ? `Sĩ số "${rawSiSoStr}" không hợp lệ` : 'Thiếu Sĩ số sinh viên');
+              notes.push('Nhập Sĩ số sinh viên là số nguyên dương > 0.');
+            }
+            if (colXepLoai !== -1 && !rawXL && explicitHours <= 0) {
+              reasons.push('Thiếu Xếp loại CVHT');
+              notes.push('Chọn Xếp loại hợp lệ: A / B (Loại A / Loại B) hoặc Xuất sắc / Tốt / Khá.');
+            }
+            if (rawHKStr !== '' && (isNaN(rawHKNum) || rawHKNum <= 0)) {
+              reasons.push(`Số học kỳ "${rawHKStr}" không hợp lệ`);
+              notes.push('Nhập Số học kỳ là 1, 2 hoặc 3.');
+            }
+          } else {
+            if (!effectiveMaCV) {
+              reasons.push('Thiếu Mã công việc');
+              notes.push('Chọn Mã CV từ dropdown trong file mẫu (VD: CTHK, RDTL, CBHK, HDTT, DAC1...).');
+            } else if (!dutyItem) {
+              reasons.push(`Mã công việc "${effectiveMaCV}" không có trong danh mục`);
+              notes.push('Kiểm tra lại cột Mã CV hoặc tra cứu tại sheet DanhMuc_TraCuu_MaCV.');
+            }
+
+            const qtyRawStr =
+              mappedDepartmentUnit === 'tuyen_sinh' && colSoNgay !== -1
+                ? String(row[colSoNgay] ?? '').trim()
+                : rawSLStr;
+            const qtyVal = qtyRawStr !== '' ? Number(qtyRawStr) : 0;
+            const explicitHours = colThucGiang !== -1 ? Number(row[colThucGiang]) || 0 : 0;
+
+            if (qtyRawStr === '' && explicitHours <= 0) {
+              reasons.push('Thiếu Số lượng công việc');
+              notes.push('Nhập Số lượng > 0 (số ca, số bài, số đề, số ngày hoặc số SV).');
+            } else if (qtyRawStr !== '' && (isNaN(qtyVal) || qtyVal <= 0)) {
+              reasons.push(`Số lượng "${qtyRawStr}" không hợp lệ`);
+              notes.push('Số lượng phải là số dương > 0, không nhập chữ hoặc số <= 0.');
+            }
+
+            if (isCourseProjectDuty && colTinChi !== -1) {
+              if (rawTCStr === '' || isNaN(rawTCInput) || rawTCInput <= 0) {
+                reasons.push(`Mã ${effectiveMaCV} thiếu hoặc sai Số TC`);
+                notes.push('Đồ án môn học (DAC1, DAC2) bắt buộc nhập Số TC > 0 (VD: 2 hoặc 3).');
+              }
+            } else if (!isCourseProjectDuty && rawTCStr !== '' && (isNaN(rawTCInput) || rawTCInput > 0)) {
+              otherWarnings.push({
+                rowNumber: rowNum,
+                maGV: rawMaGV || '—',
+                hoTen: rawHoTen || '—',
+                maCV: effectiveMaCV || '—',
+                reason: `Mã "${effectiveMaCV || 'trống'}" đã khóa Số TC`,
+                note: `Số TC (${rawTCStr}) chỉ áp dụng cho Đồ án môn học (DAC1/DAC2), hệ thống tự bỏ qua về 0.`,
+              });
+            }
+          }
+
+          const isValidRow = reasons.length === 0;
+          if (!isValidRow) {
+            otherErrors.push({
+              rowNumber: rowNum,
+              maGV: rawMaGV || 'Chưa có mã',
+              hoTen: rawHoTen || 'Chưa có họ tên',
+              maCV: effectiveMaCV || 'Trống',
+              reason: reasons.join('; '),
+              note: Array.from(new Set(notes)).join(' '),
+            });
+          }
+
+          return {
+            idx,
+            rowNum,
+            values: row,
+            headers,
+            isDuplicate: false,
+            unitValidation: {
+              isValid: isValidRow,
+              rowNumber: rowNum,
+              maNhanSu: rawMaGV || 'CHƯA_CÓ_MÃ',
+              hoTen: rawHoTen || matchedStaff?.hoTen || 'Chưa có họ tên',
+              donViTrongFile: rawKhoa,
+              donViThucTe: matchedStaff?.donVi || rawKhoa || 'Trường ĐH Tây Đô',
+              selectedUnitName: currentDeptMeta.name,
+              reason: isValidRow ? 'Hợp lệ' : reasons.join('; '),
+              personnel: matchedStaff,
+            },
+            isUnitValid: isValidRow,
+          };
+        }
 
         // KIỂM TRA ĐƠN VỊ & MÃ NHÂN SỰ THEO ĐƠN VỊ ĐÃ STICK CHỌN
         const unitValidation = validatePersonnelBySelectedUnit(rowNum, rawMaGV, rawHoTen, rawKhoa, unitId);
@@ -289,10 +525,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       });
 
       setUnitValidationErrors(unitErrors);
+      setOtherDutyErrors(otherErrors);
+      setOtherDutyWarnings(otherWarnings);
       setGeneralValidationErrors(generalErrors);
       setParsedRows(processed);
     },
-    [currentRecords]
+    [currentRecords, sharedJobDuties, isOtherDutyMode, mappedDepartmentUnit, currentDeptMeta.name]
   );
 
   /**
@@ -302,6 +540,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     setFileError(null);
     setFile(selectedFile);
     setIgnoreUnitErrors(false);
+    setImportResult(null);
+    setOtherDutyErrors([]);
+    setOtherDutyWarnings([]);
+    setSkippedEmptyTemplateCount(0);
 
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -313,6 +555,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             (s) =>
               s.toLowerCase().includes('ke_khai') ||
               s.toLowerCase().includes('gio_giang') ||
+              s.toLowerCase().includes('co_van') ||
+              s.toLowerCase().includes('covan') ||
+              s.toLowerCase().includes('cvht') ||
+              s.toLowerCase().includes('khao_thi') ||
+              s.toLowerCase().includes('tuyen_sinh') ||
+              s.toLowerCase().includes('cong_tac') ||
               s.toLowerCase().includes('danh_sach') ||
               s.toLowerCase().includes('thanh_toan')
           ) || workbook.SheetNames[0];
@@ -335,7 +583,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             (rowStr.includes('magv') ||
               rowStr.includes('manhansu') ||
               rowStr.includes('magiangvien') ||
+              rowStr.includes('macanbo') ||
               rowStr.includes('hoten') ||
+              rowStr.includes('hovaten') ||
               rowStr.includes('tengiangvien')) &&
             (rowStr.includes('mon') ||
               rowStr.includes('hocphan') ||
@@ -347,7 +597,14 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               rowStr.includes('chucdanh') ||
               rowStr.includes('phanloai') ||
               rowStr.includes('sinhvien') ||
-              rowStr.includes('donvi'))
+              rowStr.includes('siso') ||
+              rowStr.includes('xeploai') ||
+              rowStr.includes('hocky') ||
+              rowStr.includes('cvht') ||
+              rowStr.includes('donvi') ||
+              rowStr.includes('macv') ||
+              rowStr.includes('macongviec') ||
+              rowStr.includes('soluong'))
           ) {
             headerRowIdx = i;
             break;
@@ -355,8 +612,57 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         }
 
         const rawHeaders = (json[headerRowIdx] as string[]) || [];
+        const normHdrs = rawHeaders.map((h) => normalizeStr(h));
+        const findHdrCol = (keywords: string[]) => {
+          for (const kw of keywords) {
+            const idx = normHdrs.findIndex((h) => h === kw || h.includes(kw));
+            if (idx !== -1) return idx;
+          }
+          return -1;
+        };
+        const hdrMaGV = findHdrCol(['magv', 'manhansu', 'magiangvien', 'manhanvien', 'macanbo']);
+        const hdrHoTen = findHdrCol(['hoten', 'hovaten', 'tengiangvien', 'giangvien']);
+        const hdrMaCV = findHdrCol(['macv', 'macongviec', 'manhiemvu', 'macongtac']);
+        const hdrSoLuong = findHdrCol([
+          'soluong',
+          'soluongsv',
+          'sosinhvienlop',
+          'sosinhvien',
+          'siso',
+          'sosv',
+          'songaycongtac',
+          'songay',
+          'soluot',
+          'sobai',
+          'sode',
+          'sl',
+        ]);
+        const hdrThucGiang = findHdrCol([
+          'sogiothucgiang',
+          'thucgiang',
+          'sogioquydoi',
+          'gioquydoi',
+          'sotietqcquydoi',
+          'sotietqctutinh',
+          'sotietdinhmucqc',
+          'sotietqc',
+          'sogio',
+        ]);
+        const hdrLopCVHT = findHdrCol([
+          'lopphutrachcvht',
+          'lopphutrach',
+          'lopcvht',
+          'lopcovan',
+          'lopsinhvien',
+          'tenlop',
+          'malop',
+          'lophoc',
+          'lop',
+        ]);
+        const hdrSiSo = findHdrCol(['sosinhvienlop', 'sosinhvien', 'sisosinhvien', 'sisolop', 'siso', 'sosv', 'tongsv']);
+        const hdrXepLoai = findHdrCol(['xeploai', 'loaicv', 'xeploaicovan', 'loaicvht', 'danhgia', 'ketqua']);
 
-        const dataRows = json.slice(headerRowIdx + 1).filter((r: any) => {
+        const candidateRows = json.slice(headerRowIdx + 1).filter((r: any) => {
           if (!r || !Array.isArray(r) || r.length === 0) return false;
           const rowStr = r.map((c: any) => normalizeStr(c)).join(' ');
           if (
@@ -368,12 +674,65 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             rowStr.startsWith('luuy') ||
             rowStr.startsWith('ghichu') ||
             rowStr.startsWith('nguoilap') ||
+            rowStr.includes('nguoilapbang') ||
+            rowStr.includes('truongkhoadonvi') ||
+            rowStr.includes('bangiamhieupheduyet') ||
+            rowStr.includes('kyghirohoten') ||
+            rowStr.includes('kydongdau') ||
+            rowStr.startsWith('canthongay') ||
             rowStr.startsWith('xacnhan')
           ) {
             return false;
           }
+          // Bỏ qua các dòng công thức trống (chưa chọn Mã GV và chưa có Họ tên)
+          if (hdrMaGV !== -1 || hdrHoTen !== -1) {
+            const vMa = hdrMaGV !== -1 ? String(r[hdrMaGV] ?? '').trim() : '';
+            const vTen = hdrHoTen !== -1 ? String(r[hdrHoTen] ?? '').trim() : '';
+            if (!vMa && !vTen) return false;
+          }
           return r.some((c: any) => c !== null && c !== '' && String(c).trim() !== '');
         });
+
+        const isBlankOrZeroForPreFill = (val: any): boolean => {
+          const s = String(val ?? '').trim();
+          if (s === '') return true;
+          const n = Number(s);
+          // Chỉ tự bỏ qua dòng 0 hoặc trống trong mẫu điền sẵn; số âm (< 0) hoặc chữ (NaN) giữ lại để báo dòng sai
+          return !isNaN(n) && n === 0;
+        };
+
+        // Tự động bỏ qua các dòng điền sẵn GV nhưng chưa nhập Số lượng / Mã CV / Lớp CVHT
+        const dataRows = candidateRows.filter((r: any) => {
+          if (mappedDepartmentUnit === 'co_van_hoc_tap') {
+            const hasLop = hdrLopCVHT !== -1 && String(r[hdrLopCVHT] ?? '').trim() !== '';
+            const hasSiSo = hdrSiSo !== -1 && !isBlankOrZeroForPreFill(r[hdrSiSo]);
+            const hasXepLoai = hdrXepLoai !== -1 && String(r[hdrXepLoai] ?? '').trim() !== '';
+            const hasHours = hdrThucGiang !== -1 && !isBlankOrZeroForPreFill(r[hdrThucGiang]);
+            return hasLop || hasSiSo || hasXepLoai || hasHours;
+          }
+          if (hdrMaCV !== -1 && (hdrSoLuong !== -1 || hdrThucGiang !== -1)) {
+            const hasQty = hdrSoLuong !== -1 && !isBlankOrZeroForPreFill(r[hdrSoLuong]);
+            const hasHours = hdrThucGiang !== -1 && !isBlankOrZeroForPreFill(r[hdrThucGiang]);
+            if (mappedDepartmentUnit === 'cong_tac_khac') {
+              // Ở Khoa quản lý: cột Mã CV bắt đầu trống; nếu người dùng đã chọn Mã CV hoặc nhập Số lượng -> giữ lại để kiểm tra
+              const hasMaCV = String(r[hdrMaCV] ?? '').trim() !== '';
+              return hasMaCV || hasQty || hasHours;
+            }
+            return hasQty || hasHours;
+          }
+          return true;
+        });
+
+        setSkippedEmptyTemplateCount(Math.max(0, candidateRows.length - dataRows.length));
+
+        if (candidateRows.length > 0 && dataRows.length === 0) {
+          setFileError(
+            `File có ${candidateRows.length} dòng nhân sự điền sẵn nhưng chưa nhập Số lượng / Số giờ (các dòng để trống số lượng được bỏ qua tự động). Vui lòng nhập Số lượng cho các giảng viên có thực hiện công việc.`
+          );
+          setRawWorkbookData(null);
+          setParsedRows([]);
+          return;
+        }
 
         setRawWorkbookData({
           headers: rawHeaders,
@@ -415,6 +774,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (selectedFile) processFile(selectedFile);
+    e.target.value = '';
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -433,8 +793,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     if (droppedFile) processFile(droppedFile);
   };
 
-  // Tải file mẫu chuẩn
-  const handleDownloadTemplateClick = (
+  // Tải file mẫu chuẩn (tự động lấy danh sách người dùng & Mã CV từ MySQL)
+  const handleDownloadTemplateClick = async (
     e?: React.MouseEvent,
     specificNckhTab?: 'bai_bao' | 'seminar' | 'de_tai'
   ) => {
@@ -443,7 +803,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       e.stopPropagation();
     }
     try {
-      generateDepartmentExcelTemplate(mappedDepartmentUnit, currentPeriodName, specificNckhTab || nckhTab);
+      await downloadDepartmentExcelTemplateLive(
+        mappedDepartmentUnit,
+        currentPeriodName,
+        specificNckhTab || nckhTab,
+        targetFaculty
+      );
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 4000);
     } catch (err) {
@@ -453,6 +818,29 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   // Xuất danh sách lỗi ra file Excel
   const handleExportErrorList = () => {
+    const activeOtherErrors = importResult?.errors ?? otherDutyErrors;
+    if (isOtherDutyMode) {
+      if (activeOtherErrors.length === 0) return;
+      try {
+        const errorRows = activeOtherErrors.map((err, i) => ({
+          STT: i + 1,
+          'Dòng Excel': `Dòng ${err.rowNumber}`,
+          'Mã GV': err.maGV,
+          'Họ và tên': err.hoTen,
+          'Mã CV': err.maCV,
+          'Dòng sai / Lỗi': err.reason,
+          'Chú thích hướng dẫn sửa': err.note,
+        }));
+        const ws = XLSX.utils.json_to_sheet(errorRows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Danh_Sach_Dong_Sai');
+        XLSX.writeFile(wb, `Danh_Sach_Dong_Sai_${mappedDepartmentUnit}_${Date.now()}.xlsx`);
+      } catch (err) {
+        console.error('Lỗi khi xuất danh sách dòng sai:', err);
+      }
+      return;
+    }
+
     if (unitValidationErrors.length === 0) return;
 
     try {
@@ -481,10 +869,40 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   /**
    * Bấm nút "Import dữ liệu":
-   * Kiểm tra điều kiện và mở ô xác nhận lại lần nữa (Confirmation Dialog)
+   * - Ở Công tác khác: import ngay các dòng hợp lệ và cập nhật khung báo cáo kết quả bên dưới (bao nhiêu thành công, bao nhiêu dòng sai + chú thích).
+   * - Ở các khối khác: mở ô xác nhận lần cuối.
    */
-  const handleTriggerImport = () => {
+  const handleTriggerImport = async () => {
     if (!file || parsedRows.length === 0) return;
+
+    if (isOtherDutyMode) {
+      setFileError(null);
+      const validRows = parsedRows.filter((r) => r.isUnitValid);
+      if (validRows.length === 0) {
+        setFileError('Không có dòng hợp lệ nào để import. Vui lòng kiểm tra các dòng sai bên dưới.');
+        return;
+      }
+      const records = buildRecordsFromRows(validRows);
+      setIsImporting(true);
+      try {
+        const res = await onImportTeaching(records, localAppendMode);
+        if (res && res.success === false) {
+          setFileError(res.message || 'Lỗi khi lưu dữ liệu xuống MySQL.');
+        } else {
+          setImportResult({
+            importedCount: res?.inserted ?? records.length,
+            errorCount: otherDutyErrors.length,
+            errors: otherDutyErrors,
+            warnings: otherDutyWarnings,
+            fileName: file.name,
+            message: res?.message,
+          });
+        }
+      } finally {
+        setIsImporting(false);
+      }
+      return;
+    }
 
     if (unitValidationErrors.length > 0 && !ignoreUnitErrors) {
       alert(
@@ -503,18 +921,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     setIsConfirmOpen(true);
   };
 
-  /**
-   * Khi người dùng đã bấm "Xác nhận Import" trong ô xác nhận
-   */
-  const handleConfirmFinalImport = () => {
-    setIsConfirmOpen(false);
-
-    let rowsToImport = parsedRows;
-    if (unitValidationErrors.length > 0 && ignoreUnitErrors) {
-      rowsToImport = parsedRows.filter((item) => item.isUnitValid);
-    }
-
-    if (rowsToImport.length === 0) return;
+  const buildRecordsFromRows = (rowsToImport: any[]): TeachingRecord[] => {
 
     const rawHeaders = parsedRows[0]?.headers || [];
     const normHeaders = rawHeaders.map((h: any) => normalizeStr(h));
@@ -529,8 +936,14 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
     const colMaGV = getCol(['magv', 'manhansu', 'magiangvien', 'ma', 'manhanvien'], 1);
     const colHoTen = getCol(['hoten', 'hovaten', 'giangvien', 'tengiangvien', 'hotengiangvien'], 2);
-    const colHocVi = getCol(['hocvi', 'hocham', 'chucdanh', 'hochocvi', 'hochamhocvi'], mappedDepartmentUnit === 'nckh' ? 3 : 12);
-    const colKhoa = getCol(['donvi', 'khoabomon', 'khoa', 'bomon', 'phongban'], mappedDepartmentUnit === 'nckh' ? 4 : 13);
+    const colHocVi = getCol(
+      ['hocvi', 'hocham', 'chucdanh', 'hochocvi', 'hochamhocvi'],
+      mappedDepartmentUnit === 'nckh' ? 3 : mappedDepartmentUnit === 'dao_tao' ? 12 : -1
+    );
+    const colKhoa = getCol(
+      ['donvi', 'khoabomon', 'khoa', 'bomon', 'phongban'],
+      mappedDepartmentUnit === 'nckh' ? 4 : mappedDepartmentUnit === 'dao_tao' ? 13 : -1
+    );
     const colHocPhan = getCol(
       [
         'tenbaibaokhoahoc',
@@ -550,11 +963,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         'tenmon',
         'monhoc',
         'nhiemvu',
+        'tencongviec',
         'luanvan',
         'noidungnckh',
         'noidung',
       ],
-      mappedDepartmentUnit === 'nckh' ? 5 : 3
+      mappedDepartmentUnit === 'nckh' ? 5 : mappedDepartmentUnit === 'dao_tao' ? 3 : -1
     );
     const colMaLop = getCol(['lop', 'malophocphan', 'malop', 'lophp', 'madetai', 'soissn', 'mabaibao', 'maseminar'], -1);
     const colTheLoaiNCKH = getCol(['theloainckh', 'theloai', 'loaihinhnckh', 'loaihoatdong', 'loai'], -1);
@@ -564,25 +978,36 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     );
     const colGhiChu = getCol(['ghichu', 'ghichuvaitro', 'vaitro', 'note', 'chuthich'], mappedDepartmentUnit === 'nckh' ? 7 : -1);
     const colMucDoHoanThanh = getCol(['mucdohoanthanh', 'hoanthanh', 'mucdo'], -1);
-    const colMaCV = getCol(['macv', 'macongviec', 'manhiemvu'], -1);
-    const colSoLuong = getCol(['soluong', 'soluongsv', 'sosinhvien', 'songay', 'soluot', 'sobai', 'sode'], -1);
+    const colMaCV = getCol(['macv', 'macongviec', 'manhiemvu', 'macongtac'], -1);
+    const colSoLuong = getCol(['soluong', 'soluongsv', 'sosinhvienlop', 'sosinhvien', 'siso', 'sosv', 'songay', 'soluot', 'sobai', 'sode', 'sl'], -1);
     const colDieuKien = getCol(['dieukien', 'donvitinh', 'dinhmuc', 'dvt'], -1);
     const colCanCu = getCol(['cancu', 'thoigian', 'quyetdinh', 'soqd', 'thoigianphancong'], -1);
-    const colSinhVien = getCol(['sosv', 'sisosinhvien', 'siso', 'sosinhvien'], 5);
-    const colNhom = getCol(['sonhom', 'nhom'], 6);
-    const colGioMH = getCol(['sogiomonhoc', 'giomonhoc', 'giomh'], 7);
-    const colThucGiang = getCol(['sogiothucgiang', 'thucgiang', 'giothucgiang', 'sogioquydoi', 'gioquydoi', 'tietquydoi', 'sogio', 'sotietqcquydoi'], 8);
-    const colHsLop = getCol(['hesolopnhom', 'hesolop', 'hesonhom', 'hslop'], 9);
-    const colHsTC = getCol(['hesotinchi', 'hesotc', 'hstc'], 10);
-    const colPhanLoai = getCol(['phanloaigiangday', 'phanloai', 'loaihinh', 'hinhthuc'], 11);
-    const colSTK = getCol(['sotaikhoan', 'sotk', 'stk', 'taikhoan'], 14);
-    const colNganHang = getCol(['nganhang'], 15);
-    const colDot = getCol(['dotthanhtoan', 'dot', 'hocky'], 16);
+    const colSinhVien = getCol(['sosinhvienlop', 'sosinhvien', 'sosv', 'sisosinhvien', 'sisolop', 'siso', 'tongsv'], mappedDepartmentUnit === 'dao_tao' ? 5 : -1);
+    const colNhom = getCol(['sonhom', 'nhom'], mappedDepartmentUnit === 'dao_tao' ? 6 : -1);
+    const colGioMH = getCol(['sogiomonhoc', 'giomonhoc', 'giomh'], mappedDepartmentUnit === 'dao_tao' ? 7 : -1);
+    const colThucGiang = getCol(
+      ['sogiothucgiang', 'thucgiang', 'giothucgiang', 'sogioquydoi', 'gioquydoi', 'tietquydoi', 'sogio', 'sotietqcquydoi', 'sotietqctutinh', 'sotietdinhmucqc', 'sotietqc', 'gioqc'],
+      mappedDepartmentUnit === 'dao_tao' ? 8 : -1
+    );
+    const colHsLop = getCol(['hesolopnhom', 'hesolop', 'hesonhom', 'hslop'], mappedDepartmentUnit === 'dao_tao' ? 9 : -1);
+    const colHsTC = getCol(['hesotinchi', 'hesotc', 'hstc'], mappedDepartmentUnit === 'dao_tao' ? 10 : -1);
+    const colPhanLoai = getCol(['phanloaigiangday', 'phanloai', 'loaihinh', 'hinhthuc'], mappedDepartmentUnit === 'dao_tao' ? 11 : -1);
+    const colSTK = getCol(['sotaikhoan', 'sotk', 'stk', 'taikhoan'], mappedDepartmentUnit === 'dao_tao' ? 14 : -1);
+    const colNganHang = getCol(['nganhang'], mappedDepartmentUnit === 'dao_tao' ? 15 : -1);
+    const colDot = getCol(['dotthanhtoan', 'dot', 'hocky'], mappedDepartmentUnit === 'dao_tao' ? 16 : -1);
     const colNgaySinh = getCol(['ngaysinh', 'sinh'], -1);
     const colCCCD = getCol(['socccd', 'cccd', 'cmnd', 'cancuoc'], -1);
     const colLT = getCol(['tietlythuyet', 'tietlt', 'lythuyet', 'lt'], -1);
     const colTH = getCol(['tietthuchanh', 'tietth', 'thuchanh', 'th'], -1);
     const colTinChi = getCol(['sotinchi', 'tinchi', 'sotc', 'tc'], -1);
+    const colXepLoai = getCol(['xeploai', 'loaicv', 'xeploaicovan', 'loaicvht', 'danhgia', 'ketqua'], -1);
+    const colSoHK = getCol(['sohocky', 'sohk', 'hocky', 'thoigiancovan'], -1);
+    const colLopCVHT = getCol(
+      ['lopphutrachcvht', 'lopphutrach', 'lopcvht', 'lopcovan', 'lopsinhvien', 'tenlop', 'malop', 'lophoc', 'lop'],
+      -1
+    );
+    const colSoNgay = getCol(['songaycongtac', 'songay'], -1);
+    const colDiaBan = getCol(['diaban', 'truongthpt'], -1);
 
     const records: TeachingRecord[] = rowsToImport.map((item, index) => {
       const vals = item.values;
@@ -592,10 +1017,20 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       );
       const ngaySinh = String((colNgaySinh !== -1 ? vals[colNgaySinh] : '') || '15/08/1985');
       const soCCCD = String((colCCCD !== -1 ? vals[colCCCD] : '') || '09208500' + (1000 + index));
-      const hocVi = String(vals[colHocVi] || item.unitValidation?.personnel?.hocVi || 'ThS');
-      const khoa = String(vals[colKhoa] || item.unitValidation?.personnel?.donVi || currentSelectedUnit.name);
+      const hocVi = String((colHocVi !== -1 ? vals[colHocVi] : '') || item.unitValidation?.personnel?.hocVi || 'ThS');
+      const khoa = String(
+        (colKhoa !== -1 ? vals[colKhoa] : '') ||
+          item.unitValidation?.personnel?.donVi ||
+          (isOtherDutyMode ? 'Trường ĐH Tây Đô' : currentSelectedUnit.name)
+      );
 
-      const rawMaCV = colMaCV !== -1 && vals[colMaCV] ? String(vals[colMaCV]).trim().toUpperCase() : '';
+      const rawMaCV =
+        (colMaCV !== -1 && vals[colMaCV] ? String(vals[colMaCV]).trim().toUpperCase() : '') ||
+        (mappedDepartmentUnit === 'tuyen_sinh'
+          ? 'CTTS'
+          : mappedDepartmentUnit === 'co_van_hoc_tap'
+          ? 'CVHT'
+          : '');
       const rawSoLuong =
         colSoLuong !== -1 && vals[colSoLuong] !== undefined && vals[colSoLuong] !== ''
           ? Number(vals[colSoLuong])
@@ -603,14 +1038,14 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const rawDieuKien = colDieuKien !== -1 && vals[colDieuKien] ? String(vals[colDieuKien]).trim() : '';
       const rawCanCu = colCanCu !== -1 && vals[colCanCu] ? String(vals[colCanCu]).trim() : '';
 
-      const dutyCatalogItem = rawMaCV ? findJobDutyByCode(rawMaCV) : undefined;
-      let finalTenHocPhan = String(vals[colHocPhan] || '');
+      const dutyCatalogItem = rawMaCV ? findJobDutyByCode(rawMaCV, sharedJobDuties) : undefined;
+      let finalTenHocPhan = colHocPhan !== -1 ? String(vals[colHocPhan] || '') : '';
       if (mappedDepartmentUnit === 'cong_tac_khac') {
         if (!finalTenHocPhan || finalTenHocPhan === currentDeptMeta.task) {
           finalTenHocPhan = dutyCatalogItem?.tenCV || 'Nhiệm vụ công tác khác & ĐBCL';
         }
       } else if (!finalTenHocPhan) {
-        finalTenHocPhan = currentDeptMeta.task;
+        finalTenHocPhan = dutyCatalogItem?.tenCV || currentDeptMeta.task;
       }
 
       const hocPhan = finalTenHocPhan;
@@ -629,29 +1064,66 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             : `${mappedDepartmentUnit.toUpperCase()}_${100 + index}_TDU`)
       ).trim();
 
-      const rawPhanLoai = normalizeStr(vals[colPhanLoai]);
+      const rawPhanLoai = normalizeStr(colPhanLoai !== -1 ? vals[colPhanLoai] : '');
       const phanLoaiGiangDay: 'ly_thuyet' | 'thuc_hanh_thuc_tap' =
         rawPhanLoai.includes('thuc') || rawPhanLoai.includes('lab')
           ? 'thuc_hanh_thuc_tap'
           : 'ly_thuyet';
 
+      const isCourseProjectDuty = Boolean(
+        dutyCatalogItem?.kieuTinh === 'CREDIT_MULTIPLIER' || ['DAC1', 'DAC2'].includes(rawMaCV)
+      );
+      const parsedTinChi = colTinChi !== -1 && vals[colTinChi] !== '' ? Number(vals[colTinChi]) || 0 : 0;
       const soTinChi =
-        Number(colTinChi !== -1 ? vals[colTinChi] : (mappedDepartmentUnit === 'dao_tao' ? 3 : 0)) ||
-        (mappedDepartmentUnit === 'dao_tao' ? 3 : 0);
-      const soSinhVien = Number(vals[colSinhVien]) || 60;
-      const soNhom = Number(vals[colNhom]) || 1;
-      const soGioMonHoc = Number(vals[colGioMH]) || 45;
+        mappedDepartmentUnit === 'dao_tao'
+          ? parsedTinChi || 3
+          : isCourseProjectDuty
+          ? parsedTinChi
+          : 0;
+      const soSinhVien =
+        Number(colSinhVien !== -1 ? vals[colSinhVien] : colSoLuong !== -1 ? vals[colSoLuong] : 0) ||
+        (mappedDepartmentUnit === 'dao_tao' ? 60 : 0);
+      const soNhom = Number(colNhom !== -1 ? vals[colNhom] : 0) || 1;
+      const soGioMonHoc = Number(colGioMH !== -1 ? vals[colGioMH] : 0) || 45;
 
       let lt = Number(colLT !== -1 ? vals[colLT] : 0) || 0;
       let th = Number(colTH !== -1 ? vals[colTH] : 0) || 0;
-      let thucGiang = Number(vals[colThucGiang]) || 0;
+      let thucGiang = colThucGiang !== -1 ? Number(vals[colThucGiang]) || 0 : 0;
 
       if (mappedDepartmentUnit === 'nckh') {
-        const nckhHours = Number(colGioQCNCKH !== -1 ? vals[colGioQCNCKH] : vals[colThucGiang]) || thucGiang || 0;
+        const nckhHours = Number(colGioQCNCKH !== -1 ? vals[colGioQCNCKH] : (colThucGiang !== -1 ? vals[colThucGiang] : 0)) || thucGiang || 0;
         if (nckhHours > 0) thucGiang = nckhHours;
       } else if (mappedDepartmentUnit === 'cong_tac_khac') {
-        const dutyHours =
-          Number(vals[colThucGiang]) || (dutyCatalogItem ? calculateDutyHours(rawMaCV, rawSoLuong || 1) : 0);
+        const explicitHours = colThucGiang !== -1 ? Number(vals[colThucGiang]) || 0 : 0;
+        const isCvhtRow = rawMaCV === 'CVHT' || (colXepLoai !== -1 && (vals[colXepLoai] || vals[colLopCVHT]));
+        let dutyHours = explicitHours;
+        if (!dutyHours) {
+          if (isCvhtRow) {
+            const rawXepLoai = colXepLoai !== -1 && vals[colXepLoai] ? String(vals[colXepLoai]).trim() : '';
+            const rawSoHK = colSoHK !== -1 && vals[colSoHK] !== undefined && vals[colSoHK] !== '' ? Number(vals[colSoHK]) : 1;
+            const advisorSiSo = Number(colSinhVien !== -1 ? vals[colSinhVien] : rawSoLuong) || rawSoLuong || 0;
+            dutyHours =
+              calculateAdvisorHours(rawXepLoai, advisorSiSo, !isNaN(rawSoHK) && rawSoHK > 0 ? rawSoHK : 1).tongGio || 0;
+          } else if (dutyCatalogItem) {
+            dutyHours = calculateDutyHours(rawMaCV, rawSoLuong || 1, sharedJobDuties, soTinChi || 1);
+          }
+        }
+        if (dutyHours > 0) thucGiang = dutyHours;
+      } else if (mappedDepartmentUnit === 'co_van_hoc_tap') {
+        const rawXepLoai = colXepLoai !== -1 && vals[colXepLoai] ? String(vals[colXepLoai]).trim() : '';
+        const rawSoHK = colSoHK !== -1 && vals[colSoHK] !== undefined && vals[colSoHK] !== '' ? Number(vals[colSoHK]) : 1;
+        const calcCv = calculateAdvisorHours(rawXepLoai, soSinhVien, !isNaN(rawSoHK) && rawSoHK > 0 ? rawSoHK : 1);
+        const explicitHours = colThucGiang !== -1 ? Number(vals[colThucGiang]) || 0 : 0;
+        const cvHours = explicitHours || calcCv.tongGio || 0;
+        if (cvHours > 0) thucGiang = cvHours;
+      } else if (mappedDepartmentUnit === 'tuyen_sinh') {
+        const rawNgay = colSoNgay !== -1 ? Number(vals[colSoNgay]) : rawSoLuong || 0;
+        const cttsRate = findJobDutyByCode('CTTS', sharedJobDuties)?.heSoQuyDoi ?? 2.5;
+        const explicitHours = colThucGiang !== -1 ? Number(vals[colThucGiang]) || 0 : 0;
+        const tsHours = explicitHours || (rawNgay > 0 ? Number((rawNgay * cttsRate).toFixed(2)) : 0);
+        if (tsHours > 0) thucGiang = tsHours;
+      } else if (dutyCatalogItem && thucGiang === 0) {
+        const dutyHours = calculateDutyHours(rawMaCV, rawSoLuong || 1, sharedJobDuties, soTinChi || 1);
         if (dutyHours > 0) thucGiang = dutyHours;
       }
 
@@ -666,19 +1138,19 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         else lt = 30;
       }
 
-      const heSoLop = Number(vals[colHsLop]) || 1.0;
-      const heSoTinChi = Number(vals[colHsTC]) || 1.0;
+      const heSoLop = Number(colHsLop !== -1 ? vals[colHsLop] : 1.0) || 1.0;
+      const heSoTinChi = Number(colHsTC !== -1 ? vals[colHsTC] : 1.0) || 1.0;
       const donGia = config.rates[hocVi] || (mappedDepartmentUnit === 'nckh' ? 180000 : 150000);
       const qc =
-        mappedDepartmentUnit === 'nckh' || mappedDepartmentUnit === 'cong_tac_khac'
+        mappedDepartmentUnit === 'nckh' || isOtherDutyMode
           ? thucGiang
           : Number((thucGiang * heSoLop * heSoTinChi).toFixed(2));
       const tongThuLao = Math.round(qc * donGia);
       const thue = Math.round(tongThuLao * config.taxRate);
 
-      const soTaiKhoan = String(vals[colSTK] || '1028746' + (10000 + index));
-      const nganHang = String(vals[colNganHang] || 'VietinBank CN Cần Thơ');
-      const dotThanhToan = String(vals[colDot] || currentPeriodName || 'Học kỳ 1 2026-2027').trim();
+      const soTaiKhoan = String((colSTK !== -1 ? vals[colSTK] : '') || '1028746' + (10000 + index));
+      const nganHang = String((colNganHang !== -1 ? vals[colNganHang] : '') || 'VietinBank CN Cần Thơ');
+      const dotThanhToan = String((colDot !== -1 ? vals[colDot] : '') || currentPeriodName || 'Học kỳ 1 2026-2027').trim();
 
       const rawTheLoai = colTheLoaiNCKH !== -1 && vals[colTheLoaiNCKH] ? String(vals[colTheLoaiNCKH]).trim() : '';
       let theLoaiNCKH = rawTheLoai;
@@ -706,6 +1178,26 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         }
       }
       const rawGhiChu = colGhiChu !== -1 && vals[colGhiChu] ? String(vals[colGhiChu]).trim() : '';
+      const rawXepLoaiCVHT = colXepLoai !== -1 && vals[colXepLoai] ? String(vals[colXepLoai]).trim() : undefined;
+      const rawSoHKCVHT =
+        colSoHK !== -1 && vals[colSoHK] !== undefined && vals[colSoHK] !== '' && !isNaN(Number(vals[colSoHK]))
+          ? Number(vals[colSoHK])
+          : mappedDepartmentUnit === 'co_van_hoc_tap'
+          ? 1
+          : undefined;
+      const rawLopCVHT =
+        colLopCVHT !== -1 && vals[colLopCVHT]
+          ? String(vals[colLopCVHT]).trim()
+          : mappedDepartmentUnit === 'co_van_hoc_tap'
+          ? maLop
+          : undefined;
+      const rawSoNgayCT =
+        colSoNgay !== -1 && vals[colSoNgay] !== undefined && vals[colSoNgay] !== ''
+          ? Number(vals[colSoNgay])
+          : mappedDepartmentUnit === 'tuyen_sinh'
+          ? rawSoLuong
+          : undefined;
+      const rawDiaBanTS = colDiaBan !== -1 && vals[colDiaBan] ? String(vals[colDiaBan]).trim() : undefined;
       const rawHoanThanh = colMucDoHoanThanh !== -1 && vals[colMucDoHoanThanh] ? String(vals[colMucDoHoanThanh]).toLowerCase() : '';
       const mucDoHoanThanhNCKH =
         mappedDepartmentUnit === 'nckh'
@@ -761,17 +1253,43 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         thucNhan: tongThuLao - thue,
         soTaiKhoan,
         nganHang,
-        nguoiThucHien: `${currentSelectedUnit.name} import`,
+        nguoiThucHien: isOtherDutyMode
+          ? `${currentDeptMeta.name} import`
+          : `${currentSelectedUnit.name} import`,
         trangThai: item.isDuplicate ? 'trung_lap' : 'hop_le',
         dotThanhToan,
-        maCV: rawMaCV || undefined,
-        soLuong: rawSoLuong,
+        nhomCongViec: dutyCatalogItem?.nhomCV,
+        maCV: rawMaCV || (mappedDepartmentUnit === 'tuyen_sinh' ? 'CTTS' : mappedDepartmentUnit === 'co_van_hoc_tap' ? 'CVHT' : undefined),
+        tenCongViec: dutyCatalogItem?.tenCV,
+        quyDoiSoGio: dutyCatalogItem?.heSoQuyDoi,
+        soLuong: rawSoLuong ?? rawSoNgayCT,
+        tongSoGioTheoCV: dutyCatalogItem ? qc : undefined,
         dieuKien: rawDieuKien || dutyCatalogItem?.dieuKien,
         nhiemVuKiemNhiem: mappedDepartmentUnit === 'cong_tac_khac' ? hocPhan : undefined,
+        lopCVHT: rawLopCVHT,
+        xepLoaiCVHT: rawXepLoaiCVHT,
+        soHocKyCVHT: rawSoHKCVHT,
+        soNgayCongTac: rawSoNgayCT,
+        diaBanTuyenSinh: rawDiaBanTS,
         ghiChu: rawGhiChu || rawCanCu || (mappedDepartmentUnit === 'cong_tac_khac' ? dutyCatalogItem?.ghiChu : undefined),
       };
     });
+    return records;
+  };
 
+  /**
+   * Khi người dùng đã bấm "Xác nhận Import" trong ô xác nhận (cho Đào tạo / NCKH)
+   */
+  const handleConfirmFinalImport = () => {
+    setIsConfirmOpen(false);
+
+    let rowsToImport = parsedRows;
+    if (unitValidationErrors.length > 0 && ignoreUnitErrors) {
+      rowsToImport = parsedRows.filter((item) => item.isUnitValid);
+    }
+
+    if (rowsToImport.length === 0) return;
+    const records = buildRecordsFromRows(rowsToImport);
     onImportTeaching(records, localAppendMode);
     onClose();
   };
@@ -785,8 +1303,14 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   });
 
   const validRowCount = parsedRows.filter((r) => r.isUnitValid).length;
-  const errorRowCount = unitValidationErrors.length;
-  const willImportCount = ignoreUnitErrors ? validRowCount : errorRowCount === 0 ? validRowCount : 0;
+  const errorRowCount = isOtherDutyMode ? otherDutyErrors.length : unitValidationErrors.length;
+  const willImportCount = isOtherDutyMode
+    ? validRowCount
+    : ignoreUnitErrors
+    ? validRowCount
+    : errorRowCount === 0
+    ? validRowCount
+    : 0;
 
   return (
     <>
@@ -809,14 +1333,20 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               <UploadCloud className="w-5 h-5 stroke-[1.8]" />
             </div>
             <div className="min-w-0 pr-8">
-              <h3 className="text-[17px] font-bold text-slate-900 tracking-tight flex items-center gap-2">
-                <span>Import dữ liệu thanh toán & thù lao</span>
+              <h3 className="text-[17px] font-bold text-slate-900 tracking-tight flex items-center gap-2 flex-wrap">
+                <span>
+                  {isOtherDutyMode
+                    ? `Import Excel — ${currentDeptMeta.name}`
+                    : 'Import dữ liệu thanh toán & thù lao'}
+                </span>
                 <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                   {currentPeriodName}
                 </span>
               </h3>
               <p className="text-[12px] text-slate-500 mt-0.5">
-                Kéo thả file ở trên và chọn Đơn vị/Phòng ban bên dưới để đối soát mã nhân sự
+                {isOtherDutyMode
+                  ? 'Chọn tập tin Excel đã nhập liệu và bấm Import — hệ thống tự động thống kê số dòng thành công, dòng sai và chú thích ở khung bên dưới'
+                  : 'Kéo thả file ở trên và chọn Đơn vị/Phòng ban bên dưới để đối soát mã nhân sự'}
               </p>
             </div>
           </div>
@@ -947,12 +1477,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="px-2 py-0.5 bg-slate-200/80 text-slate-800 rounded-md font-semibold text-[11px]">
+                    <span className="px-2 py-0.5 bg-emerald-100/90 text-emerald-800 rounded-md font-semibold text-[11px]">
                       {validRowCount} hợp lệ
                     </span>
                     {errorRowCount > 0 && (
                       <span className="px-2 py-0.5 bg-rose-100 text-rose-800 rounded-md font-semibold text-[11px]">
-                        {errorRowCount} sai đơn vị
+                        {isOtherDutyMode ? `${errorRowCount} dòng sai` : `${errorRowCount} sai đơn vị`}
                       </span>
                     )}
                     <button
@@ -962,7 +1492,11 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                         setRawWorkbookData(null);
                         setParsedRows([]);
                         setUnitValidationErrors([]);
+                        setOtherDutyErrors([]);
+                        setOtherDutyWarnings([]);
+                        setSkippedEmptyTemplateCount(0);
                         setGeneralValidationErrors([]);
+                        setImportResult(null);
                       }}
                       className="p-1 text-slate-400 hover:text-red-600 hover:bg-slate-200/60 rounded-md transition-colors cursor-pointer ml-1"
                       title="Gỡ bỏ file"
@@ -975,9 +1509,246 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             </div>
 
             {/* ======================================================== */}
-            {/* 2. Ở DƯỚI: BOX DẠNG LIST CHỨA DANH SÁCH 4 KHỐI ĐƠN VỊ   */}
-            {/* BỎ NỘI DUNG BÊN PHẢI VÀ BỎ DESCRIPTION THEO YÊU CẦU       */}
+            {/* CÔNG TÁC KHÁC: KHỎI CHỌN KHOA — NÚT IMPORT + KHUNG BÁO CÁO DƯỚI */}
             {/* ======================================================== */}
+            {isOtherDutyMode && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200">
+                  <div className="flex items-center gap-2 text-[11.5px]">
+                    <span className="text-slate-600 font-medium">Chế độ import:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLocalAppendMode(false);
+                        setImportResult(null);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer font-medium ${
+                        !localAppendMode
+                          ? 'bg-slate-900 text-white shadow-2xs font-bold'
+                          : 'bg-white text-slate-600 hover:bg-slate-200/60 border border-slate-200'
+                      }`}
+                    >
+                      Tạo mới (Ghi đè)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLocalAppendMode(true);
+                        setImportResult(null);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer font-medium ${
+                        localAppendMode
+                          ? 'bg-slate-900 text-white shadow-2xs font-bold'
+                          : 'bg-white text-slate-600 hover:bg-slate-200/60 border border-slate-200'
+                      }`}
+                    >
+                      Cập nhật bổ sung
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleTriggerImport}
+                    disabled={!file || validRowCount === 0 || isImporting || Boolean(importResult)}
+                    className={`h-[36px] px-4 rounded-xl font-bold text-[12.5px] shadow-xs transition-all flex items-center gap-2 ${
+                      !file || validRowCount === 0 || isImporting || Boolean(importResult)
+                        ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-200'
+                        : 'bg-[#005325] hover:bg-[#00421d] text-white cursor-pointer border border-[#005325]'
+                    }`}
+                  >
+                    <UploadCloud className="w-4 h-4" />
+                    <span>
+                      {isImporting
+                        ? 'Đang import...'
+                        : importResult
+                        ? `Đã import (${importResult.importedCount} dòng)`
+                        : `Import dữ liệu (${validRowCount} dòng)`}
+                    </span>
+                  </button>
+                </div>
+
+                {/* KHUNG THÔNG BÁO KẾT QUẢ & DÒNG SAI + CHÚ THÍCH */}
+                {(file || importResult) && (
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-3 animate-fadeIn ${
+                      importResult
+                        ? 'bg-emerald-50/70 border-emerald-300'
+                        : otherDutyErrors.length > 0
+                        ? 'bg-amber-50/60 border-amber-300'
+                        : 'bg-slate-50/80 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        {importResult ? (
+                          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                        ) : otherDutyErrors.length > 0 ? (
+                          <FileWarning className="w-5 h-5 text-amber-600 shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="w-5 h-5 text-blue-600 shrink-0" />
+                        )}
+                        <div>
+                          <div className="text-[13px] font-bold text-slate-900">
+                            {importResult
+                              ? 'Kết quả Import dữ liệu Công tác khác'
+                              : 'Kết quả kiểm tra file trước khi Import'}
+                          </div>
+                          {skippedEmptyTemplateCount > 0 && (
+                            <div className="text-[11px] text-slate-500">
+                              Đã tự động bỏ qua {skippedEmptyTemplateCount} dòng mẫu để trống chưa nhập số lượng.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {(importResult ? importResult.errors : otherDutyErrors).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleExportErrorList}
+                          className="h-[28px] px-2.5 rounded-lg bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 font-semibold text-[11px] shadow-2xs flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>Xuất danh sách dòng sai (.xlsx)</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Thống kê số dòng thành công / hợp lệ và số dòng sai */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="bg-white border border-emerald-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                        <div>
+                          <div className="text-[11px] font-medium text-slate-500">
+                            {importResult ? 'Số dòng import thành công' : 'Số dòng hợp lệ sẵn sàng import'}
+                          </div>
+                          <div className="text-[20px] font-extrabold text-emerald-700 leading-tight mt-0.5">
+                            {importResult ? importResult.importedCount : validRowCount}{' '}
+                            <span className="text-[12px] font-semibold">dòng</span>
+                          </div>
+                        </div>
+                        <CheckCircle2 className="w-6 h-6 text-emerald-500/80" />
+                      </div>
+
+                      <div
+                        className={`bg-white rounded-xl px-3.5 py-2.5 flex items-center justify-between border ${
+                          (importResult ? importResult.errorCount : otherDutyErrors.length) > 0
+                            ? 'border-rose-300'
+                            : 'border-slate-200'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-[11px] font-medium text-slate-500">
+                            {importResult ? 'Số dòng sai (đã bỏ qua)' : 'Số dòng sai phát hiện'}
+                          </div>
+                          <div
+                            className={`text-[20px] font-extrabold leading-tight mt-0.5 ${
+                              (importResult ? importResult.errorCount : otherDutyErrors.length) > 0
+                                ? 'text-rose-600'
+                                : 'text-slate-700'
+                            }`}
+                          >
+                            {importResult ? importResult.errorCount : otherDutyErrors.length}{' '}
+                            <span className="text-[12px] font-semibold">dòng</span>
+                          </div>
+                        </div>
+                        <AlertCircle
+                          className={`w-6 h-6 ${
+                            (importResult ? importResult.errorCount : otherDutyErrors.length) > 0
+                              ? 'text-rose-500/80'
+                              : 'text-slate-300'
+                          }`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Bảng chi tiết: Dòng nào sai + Chú thích */}
+                    {(() => {
+                      const errList = importResult ? importResult.errors : otherDutyErrors;
+                      const warnList = importResult ? importResult.warnings : otherDutyWarnings;
+                      const combinedRows = [
+                        ...errList.map((e) => ({ ...e, kind: 'error' as const })),
+                        ...warnList.map((w) => ({ ...w, kind: 'warning' as const })),
+                      ];
+                      if (combinedRows.length === 0) {
+                        return (
+                          <div className="text-[11.5px] text-emerald-800 bg-white border border-emerald-200 rounded-xl px-3 py-2 flex items-center gap-2">
+                            <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>
+                              {importResult
+                                ? `Toàn bộ ${importResult.importedCount} dòng trong file "${importResult.fileName}" đều hợp lệ và đã được lưu vào MySQL thành công.`
+                                : `Toàn bộ ${validRowCount} dòng đã đọc đều hợp lệ, không có dòng sai. Bấm "Import dữ liệu" để lưu vào hệ thống.`}
+                            </span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="border border-rose-200 rounded-xl overflow-hidden bg-white shadow-2xs">
+                          <div className="bg-rose-50/90 px-3 py-1.5 border-b border-rose-200 text-[11.5px] font-bold text-rose-900">
+                            Chi tiết dòng sai & chú thích xử lý ({errList.length} lỗi
+                            {warnList.length > 0 ? `, ${warnList.length} lưu ý` : ''})
+                          </div>
+                          <div className="max-h-48 overflow-y-auto">
+                            <table className="w-full text-left text-[11px] border-collapse">
+                              <thead className="bg-slate-100 text-slate-700 sticky top-0 font-bold border-b border-slate-200">
+                                <tr>
+                                  <th className="py-1.5 px-2 text-center w-16">Vị trí</th>
+                                  <th className="py-1.5 px-2 w-24">Mã GV</th>
+                                  <th className="py-1.5 px-2 w-32">Họ và tên</th>
+                                  <th className="py-1.5 px-2 w-20 text-center">Mã CV</th>
+                                  <th className="py-1.5 px-2">Dòng sai & Chú thích</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 text-slate-800">
+                                {combinedRows.map((item, i) => (
+                                  <tr
+                                    key={i}
+                                    className={item.kind === 'error' ? 'hover:bg-rose-50/40' : 'hover:bg-amber-50/40'}
+                                  >
+                                    <td
+                                      className={`py-1.5 px-2 text-center font-bold ${
+                                        item.kind === 'error' ? 'text-rose-700 bg-rose-50/40' : 'text-amber-700 bg-amber-50/40'
+                                      }`}
+                                    >
+                                      Dòng {item.rowNumber}
+                                    </td>
+                                    <td className="py-1.5 px-2 font-mono font-semibold text-slate-900">
+                                      {item.maGV}
+                                    </td>
+                                    <td className="py-1.5 px-2 truncate max-w-[130px]" title={item.hoTen}>
+                                      {item.hoTen}
+                                    </td>
+                                    <td className="py-1.5 px-2 text-center font-mono text-slate-700">
+                                      {item.maCV}
+                                    </td>
+                                    <td className="py-1.5 px-2">
+                                      <div
+                                        className={`font-semibold ${
+                                          item.kind === 'error' ? 'text-rose-700' : 'text-amber-800'
+                                        }`}
+                                      >
+                                        {item.reason}
+                                      </div>
+                                      <div className="text-[10.5px] text-slate-500 mt-0.5">
+                                        Chú thích: {item.note}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* ======================================================== */}
+            {/* 2. Ở DƯỚI: BOX DẠNG LIST CHỨA DANH SÁCH 4 KHỐI ĐƠN VỊ   */}
+            {/* (Chỉ hiện cho Giờ giảng / NCKH, ẩn ở Công tác khác)     */}
+            {/* ======================================================== */}
+            {!isOtherDutyMode && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[12.5px] font-bold text-slate-800">
                 <span className="flex items-center gap-1.5">
@@ -1098,11 +1869,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 </span>
               </div>
             </div>
+            )}
 
             {/* ======================================================== */}
             {/* Ô GHI LỖI CHI TIẾT ("mấy hàng hàng nào lí do")          */}
             {/* ======================================================== */}
-            {errorRowCount > 0 && (
+            {!isOtherDutyMode && errorRowCount > 0 && (
               <div className="border border-rose-300 bg-rose-50/90 rounded-2xl p-3.5 space-y-2.5 animate-fadeIn">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2">
@@ -1183,7 +1955,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               </div>
             )}
 
-            {/* Chế độ nhập liệu: Tạo mới vs Cập nhật bổ sung */}
+            {/* Chế độ nhập liệu: Tạo mới vs Cập nhật bổ sung (chỉ dùng cho luồng ngoài Công tác khác) */}
+            {!isOtherDutyMode && (
             <div className="flex items-center justify-between gap-2 p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-[11.5px]">
               <span className="text-slate-600 font-medium">Chế độ import:</span>
               <div className="flex items-center gap-1.5">
@@ -1211,6 +1984,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 </button>
               </div>
             </div>
+            )}
           </div>
 
           {/* ======================================================== */}
@@ -1218,10 +1992,27 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           {/* ======================================================== */}
           <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
             <div className="text-[12px] text-slate-500">
-              {file && (
-                <span>
-                  Sẵn sàng import: <strong className="text-slate-800">{willImportCount}</strong> / {parsedRows.length} dòng
-                </span>
+              {isOtherDutyMode ? (
+                importResult ? (
+                  <span className="text-emerald-700 font-semibold">
+                    Hoàn tất: Đã import {importResult.importedCount} dòng ({importResult.errorCount} dòng sai)
+                  </span>
+                ) : file ? (
+                  <span>
+                    Hợp lệ: <strong className="text-emerald-700">{validRowCount}</strong> · Sai:{' '}
+                    <strong className={otherDutyErrors.length > 0 ? 'text-rose-600' : 'text-slate-700'}>
+                      {otherDutyErrors.length}
+                    </strong>
+                  </span>
+                ) : (
+                  <span>Chọn file Excel để kiểm tra và import</span>
+                )
+              ) : (
+                file && (
+                  <span>
+                    Sẵn sàng import: <strong className="text-slate-800">{willImportCount}</strong> / {parsedRows.length} dòng
+                  </span>
+                )
               )}
             </div>
 
@@ -1231,35 +2022,37 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 onClick={onClose}
                 className="h-[38px] px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-medium text-[12.5px] cursor-pointer transition-colors"
               >
-                Hủy
+                {importResult ? 'Hoàn tất & Đóng' : 'Đóng'}
               </button>
 
-              <button
-                type="button"
-                onClick={handleTriggerImport}
-                disabled={
-                  !file ||
-                  parsedRows.length === 0 ||
-                  (errorRowCount > 0 && !ignoreUnitErrors) ||
-                  (ignoreUnitErrors && validRowCount === 0)
-                }
-                className={`h-[38px] px-5 rounded-xl font-bold text-[12.5px] shadow-sm transition-all flex items-center gap-2 ${
-                  !file ||
-                  parsedRows.length === 0 ||
-                  (errorRowCount > 0 && !ignoreUnitErrors) ||
-                  (ignoreUnitErrors && validRowCount === 0)
-                    ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-200'
-                    : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer active:scale-[0.99] border border-blue-600'
-                }`}
-              >
-                <span>
-                  {errorRowCount > 0 && !ignoreUnitErrors
-                    ? `Khóa import (${errorRowCount} lỗi)`
-                    : ignoreUnitErrors && errorRowCount > 0
-                    ? `Import ${validRowCount} dòng (Bỏ ${errorRowCount} lỗi)`
-                    : `Import dữ liệu (${validRowCount} dòng)`}
-                </span>
-              </button>
+              {!isOtherDutyMode && (
+                <button
+                  type="button"
+                  onClick={handleTriggerImport}
+                  disabled={
+                    !file ||
+                    parsedRows.length === 0 ||
+                    (errorRowCount > 0 && !ignoreUnitErrors) ||
+                    (ignoreUnitErrors && validRowCount === 0)
+                  }
+                  className={`h-[38px] px-5 rounded-xl font-bold text-[12.5px] shadow-sm transition-all flex items-center gap-2 ${
+                    !file ||
+                    parsedRows.length === 0 ||
+                    (errorRowCount > 0 && !ignoreUnitErrors) ||
+                    (ignoreUnitErrors && validRowCount === 0)
+                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-200'
+                      : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer active:scale-[0.99] border border-blue-600'
+                  }`}
+                >
+                  <span>
+                    {errorRowCount > 0 && !ignoreUnitErrors
+                      ? `Khóa import (${errorRowCount} lỗi)`
+                      : ignoreUnitErrors && errorRowCount > 0
+                      ? `Import ${validRowCount} dòng (Bỏ ${errorRowCount} lỗi)`
+                      : `Import dữ liệu (${validRowCount} dòng)`}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

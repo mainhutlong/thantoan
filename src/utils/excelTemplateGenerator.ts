@@ -1,6 +1,16 @@
 import XLSX from 'xlsx-js-style';
 import { DepartmentUnit, TeachingRecord, LecturerPaymentSummary } from '../types/index';
-import { INITIAL_JOB_DUTIES } from '../data/jobDutyCatalog';
+import { INITIAL_JOB_DUTIES, JobDutyItem } from '../data/jobDutyCatalog';
+import {
+  TDU_PERSONNEL_DIRECTORY,
+  findOrganizationUnit,
+  normalizeOrgString,
+} from '../data/personnelCatalog';
+import {
+  injectDataValidationsIntoXlsx,
+  SheetConditionalFormat,
+  SheetDataValidation,
+} from './excelDataValidation';
 
 /**
  * Loại bỏ học hàm / học vị / chức danh viết tắt phía trước họ tên giảng viên
@@ -39,6 +49,7 @@ export interface StyledWorksheetOptions {
   documentNo?: string;
   locationDate?: string;
   hasSignatures?: boolean;
+  groupByColIndex?: number; // Tô màu nền xám/trắng xen kẽ theo nhóm giá trị cột (VD: 1 = Mã giảng viên)
 }
 
 const thinBorder = {
@@ -294,6 +305,36 @@ export const createStyledWorksheet = (
     };
   }
 
+  // Tính màu nền xen kẽ (nếu groupByColIndex được bật thì các dòng cùng Mã GV cùng 1 màu: Xám #E9ECEF <-> Trắng #FFFFFF)
+  const groupColIdx = options?.groupByColIndex;
+  const rowUseGrayBand: boolean[] = [];
+  if (groupColIdx !== undefined && groupColIdx >= 0) {
+    let currentGray = true; // Nhóm người đầu tiên: màu xám nhẹ dễ nhìn -> nhóm 2: trắng -> nhóm 3: xám
+    let prevKey: string | null = null;
+    for (let r = 0; r < sampleRows.length; r++) {
+      const rawCell = sampleRows[r]?.[groupColIdx];
+      const cellKey = String(
+        rawCell && typeof rawCell === 'object' && 'v' in rawCell ? rawCell.v : rawCell ?? ''
+      ).trim();
+      if (cellKey) {
+        if (prevKey !== null && cellKey !== prevKey) {
+          currentGray = !currentGray;
+        }
+        prevKey = cellKey;
+        rowUseGrayBand.push(currentGray);
+      } else {
+        // Các dòng trống dự phòng cuối bảng chuyển xen kẽ nhẹ từng dòng
+        currentGray = r === 0 ? false : !rowUseGrayBand[r - 1];
+        prevKey = null;
+        rowUseGrayBand.push(currentGray);
+      }
+    }
+  } else {
+    for (let r = 0; r < sampleRows.length; r++) {
+      rowUseGrayBand.push(r % 2 === 1);
+    }
+  }
+
   // 5. Style: Headers (Dòng 8), System Keys (Dòng 9), Dữ liệu (Dòng 10+) và Dòng Tổng cộng
   for (let c = 0; c < columns.length; c++) {
     const colLetter = XLSX.utils.encode_col(c);
@@ -328,24 +369,35 @@ export const createStyledWorksheet = (
       };
     }
 
-    // Dòng 10+: Dữ liệu thực tế / mẫu kèm Zebra striping
+    // Dòng 10+: Dữ liệu thực tế / mẫu kèm màu xám/trắng xen kẽ theo nhóm GV (hỗ trợ cả ô công thức VLOOKUP/IFERROR)
     for (let r = 0; r < sampleRows.length; r++) {
       const cellData = ws[`${colLetter}${10 + r}`];
       if (cellData) {
-        const isNum = typeof cellData.v === 'number';
-        const isEven = r % 2 === 0;
+        const isNum = typeof cellData.v === 'number' || cellData.t === 'n';
+        const isGray = rowUseGrayBand[r];
+        const isGroupBoundary =
+          groupColIdx !== undefined && r < sampleRows.length - 1 && rowUseGrayBand[r] !== rowUseGrayBand[r + 1];
         cellData.s = {
           font: { name: 'Times New Roman', sz: 10, color: { rgb: '000000' } },
-          fill: { fgColor: { rgb: isEven ? 'FFFFFF' : 'F8FAFC' } },
+          fill: {
+            fgColor: {
+              rgb: groupColIdx !== undefined ? (isGray ? 'E9ECEF' : 'FFFFFF') : isGray ? 'F8FAFC' : 'FFFFFF',
+            },
+          },
           alignment: {
             vertical: 'center',
             horizontal: colDef.align || (c === 0 ? 'center' : 'left'),
           },
-          border: thinBorder,
+          border: isGroupBoundary
+            ? {
+                ...thinBorder,
+                bottom: { style: 'thin', color: { rgb: '94A3B8' } },
+              }
+            : thinBorder,
         };
         // Định dạng số hiển thị cho cột số liệu căn phải
-        if (isNum && colDef.align === 'right') {
-          cellData.z = Number.isInteger(cellData.v) ? '#,##0' : '#,##0.0';
+        if (colDef.align === 'right' && (isNum || cellData.f)) {
+          cellData.z = typeof cellData.v === 'number' && Number.isInteger(cellData.v) ? '#,##0' : '#,##0.##';
         }
       }
     }
@@ -409,6 +461,50 @@ export const createStyledWorksheet = (
   return ws;
 };
 
+export interface OtherDutyTemplateOption {
+  id: DepartmentUnit;
+  title: string;
+  unitLabel: string;
+  description: string;
+  fileName: string;
+  badgeColor: string;
+}
+
+export const OTHER_DUTIES_IMPORT_TEMPLATES: OtherDutyTemplateOption[] = [
+  {
+    id: 'khao_thi',
+    title: '1. Mẫu Trung tâm Khảo thí & ĐBCL',
+    unitLabel: 'Ra đề, Coi thi, Chấm bài',
+    description: 'Mã CV: RDTL, RDTN, CTHK, CTHK_SDH, CBHK',
+    fileName: 'Mau_Khao_Thi_Coi_Cham_Thi_TDU_2026_2027.xlsx',
+    badgeColor: 'text-violet-700 bg-violet-50 border-violet-200',
+  },
+  {
+    id: 'tuyen_sinh',
+    title: '2. Mẫu Phòng Tuyển sinh & Truyền thông',
+    unitLabel: 'Công tác tuyển sinh',
+    description: 'Mã CV: CTTS (nhập số ngày công tác)',
+    fileName: 'Mau_Tuyen_Sinh_Truyen_Thong_TDU_2026_2027.xlsx',
+    badgeColor: 'text-amber-700 bg-amber-50 border-amber-200',
+  },
+  {
+    id: 'co_van_hoc_tap',
+    title: '3. Mẫu Công tác Cố vấn học tập',
+    unitLabel: 'Phòng CTSV / Khoa',
+    description: 'Mã CV: CVHT (Loại A/B, Sĩ số, Số học kỳ)',
+    fileName: 'Mau_Co_Van_Hoc_Tap_TDU_2026_2027.xlsx',
+    badgeColor: 'text-teal-700 bg-teal-50 border-teal-200',
+  },
+  {
+    id: 'cong_tac_khac',
+    title: '4. Mẫu Khoa & Quản lý Phòng thí nghiệm',
+    unitLabel: 'Thực tập, Đồ án, KLTN, PTN, Dự giờ, Hội giảng',
+    description: '19 Mã CV Khoa/PTN (Số TC chỉ mở cho Đồ án môn học DAC1, DAC2)',
+    fileName: 'Mau_Cong_Tac_Khac_TDU_2026_2027.xlsx',
+    badgeColor: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+  },
+];
+
 export const getDepartmentTemplateFileName = (
   dept: DepartmentUnit,
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai'
@@ -442,46 +538,64 @@ function s2ab(s: string): ArrayBuffer {
   return buf;
 }
 
-export const saveWorkbookToFile = (wb: XLSX.WorkBook, fileName: string) => {
+export const workbookToXlsxBytes = (
+  wb: XLSX.WorkBook,
+  validations?: SheetDataValidation[],
+  conditionalFormats?: SheetConditionalFormat[]
+): Uint8Array => {
+  const rawArrayBuf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer | Uint8Array;
+  const rawBytes = rawArrayBuf instanceof Uint8Array ? rawArrayBuf : new Uint8Array(rawArrayBuf);
+  return injectDataValidationsIntoXlsx(rawBytes, validations || [], conditionalFormats || []);
+};
+
+export const saveXlsxBytesToFile = (bytes: Uint8Array, fileName: string) => {
+  if (typeof window === 'undefined') return;
+  const mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const blob = new Blob([bytes as unknown as BlobPart], { type: mimeType });
+
+  if ((window.navigator as any)?.msSaveBlob) {
+    (window.navigator as any).msSaveBlob(blob, fileName);
+    return;
+  }
+
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.style.position = 'fixed';
+  link.style.top = '-9999px';
+  link.style.left = '-9999px';
+  link.style.opacity = '0';
+  document.body.appendChild(link);
+  link.click();
+
+  setTimeout(() => {
+    try {
+      if (link.parentNode) link.parentNode.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (e) {}
+  }, 60000);
+};
+
+export const saveWorkbookToFile = (
+  wb: XLSX.WorkBook,
+  fileName: string,
+  validations?: SheetDataValidation[]
+) => {
   if (typeof window === 'undefined') return;
 
-  // Xuất trực tiếp file Excel động đã được định dạng chuẩn thẩm mỹ TDU qua SheetJS và Blob
+  try {
+    const finalBytes = workbookToXlsxBytes(wb, validations);
+    saveXlsxBytesToFile(finalBytes, fileName);
+    return;
+  } catch (err) {
+    console.warn('Phương án xuất XLSX với Data Validation thất bại, fallback XLSX cơ bản:', err);
+  }
+
+  // Fallback qua type: 'binary'
   try {
     const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'binary' });
     const blob = new Blob([s2ab(wbout)], { type: 'application/octet-stream' });
-
-    // Hỗ trợ IE / Edge cũ
-    if ((window.navigator as any)?.msSaveBlob) {
-      (window.navigator as any).msSaveBlob(blob, fileName);
-      return;
-    }
-
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    link.style.position = 'fixed';
-    link.style.top = '-9999px';
-    link.style.left = '-9999px';
-    link.style.opacity = '0';
-    document.body.appendChild(link);
-    link.click();
-
-    setTimeout(() => {
-      try {
-        if (link.parentNode) link.parentNode.removeChild(link);
-        window.URL.revokeObjectURL(url);
-      } catch (e) {}
-    }, 60000);
-    return;
-  } catch (err) {
-    console.warn('Phương án 1 (binary buffer) thất bại, thử phương án 2 (array buffer):', err);
-  }
-
-  // 3. Phương án dự phòng qua type: 'array'
-  try {
-    const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-    const blob = new Blob([wbout], { type: 'application/octet-stream' });
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -504,47 +618,298 @@ export const saveWorkbookToFile = (wb: XLSX.WorkBook, fileName: string) => {
   }
 };
 
-export const generateDepartmentExcelTemplate = (
+export interface TemplatePersonnelItem {
+  maNhanSu: string;
+  hoTen: string;
+  hocVi: string;
+  donVi: string;
+}
+
+export interface TemplateLiveData {
+  personnelList?: TemplatePersonnelItem[];
+  jobDuties?: JobDutyItem[];
+  targetFaculty?: string;
+}
+
+const TEMPLATE_DATA_ROW_COUNT = 100; // Dòng trống tối thiểu khi không nhân theo danh sách GV
+const EXTRA_DROPDOWN_BUFFER_ROWS = 20;
+
+const filterPersonnelByFaculty = (
+  allStaff: TemplatePersonnelItem[],
+  faculty?: string
+): { scoped: TemplatePersonnelItem[]; scopeLabel: string; isFacultyFiltered: boolean } => {
+  const cleanTarget = (faculty || '').trim();
+  if (!cleanTarget || cleanTarget === 'all') {
+    return { scoped: allStaff, scopeLabel: 'Toàn trường TDU', isFacultyFiltered: false };
+  }
+  const targetUnit = findOrganizationUnit(cleanTarget);
+  const normTarget = normalizeOrgString(cleanTarget);
+  const matched = allStaff.filter((p) => {
+    const u = findOrganizationUnit(p.donVi);
+    if (targetUnit && u) return targetUnit.id === u.id;
+    const normP = normalizeOrgString(p.donVi);
+    return normP === normTarget || normP.includes(normTarget) || normTarget.includes(normP);
+  });
+  if (matched.length > 0) {
+    return {
+      scoped: matched,
+      scopeLabel: targetUnit?.name || cleanTarget,
+      isFacultyFiltered: true,
+    };
+  }
+  return { scoped: allStaff, scopeLabel: 'Toàn trường TDU', isFacultyFiltered: false };
+};
+
+const normalizeShortDegree = (hocHam?: string, hocVi?: string): string => {
+  const combined = `${hocHam || ''} ${hocVi || ''}`.trim();
+  const lower = combined.toLowerCase();
+  if (!lower) return 'ThS';
+  if (lower.includes('gs.ts') || (lower.includes('giáo sư') && !lower.includes('phó'))) return 'GS.TS';
+  if (lower.includes('pgs') || lower.includes('phó giáo sư')) return 'PGS.TS';
+  if (lower === 'ts' || lower.includes('tiến sĩ')) return 'TS';
+  if (lower === 'ths' || lower.includes('thạc sĩ')) return 'ThS';
+  if (lower === 'cn' || lower.includes('cử nhân')) return 'CN';
+  if (lower === 'ks' || lower.includes('kỹ sư')) return 'KS';
+  return (hocVi || hocHam || 'ThS').trim();
+};
+
+const resolvePersonnelList = (custom?: TemplatePersonnelItem[]): TemplatePersonnelItem[] => {
+  const source =
+    custom && custom.length > 0
+      ? custom
+      : TDU_PERSONNEL_DIRECTORY.map((p) => ({
+          maNhanSu: p.maNhanSu,
+          hoTen: stripAcademicTitle(p.hoTen),
+          hocVi: normalizeShortDegree('', p.hocVi),
+          donVi: p.donVi,
+        }));
+
+  const seen = new Set<string>();
+  const list: TemplatePersonnelItem[] = [];
+  for (const p of source) {
+    const code = String(p.maNhanSu || '').trim();
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    list.push({
+      maNhanSu: code,
+      hoTen: stripAcademicTitle(String(p.hoTen || '').trim()),
+      hocVi: normalizeShortDegree('', p.hocVi),
+      donVi: String(p.donVi || '').trim() || 'Trường ĐH Tây Đô',
+    });
+  }
+  return list;
+};
+
+const buildFormulaCell = (formula: string, cached?: string | number) => {
+  if (cached !== undefined && cached !== '') {
+    return { t: typeof cached === 'number' ? 'n' : 's', f: formula, v: cached };
+  }
+  return { f: formula };
+};
+
+const UNIT_DISPLAY_MAP: Record<string, string> = {
+  khoa: 'Khoa chuyên môn',
+  khao_thi: 'Trung tâm Khảo thí',
+  tuyen_sinh: 'Phòng Tuyển sinh',
+  ctsv: 'P. CTSV / Khoa',
+  phong_thi_nghiem: 'Phòng Thí nghiệm',
+  dbcl: 'Ban ĐBCL',
+  khac: 'Đơn vị khác',
+};
+
+const buildPersonnelLookupSheet = (wb: XLSX.WorkBook, personnel: TemplatePersonnelItem[]) => {
+  const cols: TemplateColumn[] = [
+    { header: 'STT', key: 'stt', width: 6, align: 'center' },
+    { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 18, isYellow: true, align: 'center' },
+    { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 30, align: 'left' },
+    { header: 'Học vị', key: 'hoc_vi', width: 12, align: 'center' },
+    { header: 'Đơn vị công tác', key: 'don_vi', width: 34, align: 'left' },
+  ];
+  const rows = personnel.map((p, i) => [i + 1, p.maNhanSu, p.hoTen, p.hocVi, p.donVi]);
+  const ws = createStyledWorksheet(
+    'DANH SÁCH CÁN BỘ / GIẢNG VIÊN TDU (NGUỒN CHỌN MÃ & VLOOKUP)',
+    cols,
+    rows,
+    undefined,
+    { hasSignatures: false, unitName: 'PHÒNG TỔ CHỨC - HÀNH CHÍNH' }
+  );
+  XLSX.utils.book_append_sheet(wb, ws, 'DanhMuc_GiangVien');
+  const endRow = 9 + Math.max(1, rows.length);
+  return {
+    listFormula: `=DanhMuc_GiangVien!$B$10:$B$${endRow}`,
+    vlookupRange: `DanhMuc_GiangVien!$B$10:$E$${endRow}`,
+  };
+};
+
+const buildDutyLookupSheet = (
+  wb: XLSX.WorkBook,
+  duties: JobDutyItem[],
+  sheetName: string,
+  title: string,
+  unitName: string
+) => {
+  const cols: TemplateColumn[] = [
+    { header: 'STT', key: 'stt', width: 6, align: 'center' },
+    { header: 'Mã công việc (*)', key: 'ma_cv', width: 16, isYellow: true, align: 'center' },
+    { header: 'Tên nhiệm vụ / Hoạt động', key: 'ten_cv', width: 45, align: 'left' },
+    { header: 'Nhóm công tác', key: 'nhom_cv', width: 22, align: 'center' },
+    { header: 'Định mức / Điều kiện tính', key: 'dieu_kien', width: 24, align: 'center' },
+    { header: 'Hệ số giờ quy đổi', key: 'he_so_gio', width: 18, isYellow: true, align: 'right' },
+    { header: 'Đơn vị quản lý', key: 'don_vi_quan_ly', width: 20, align: 'center' },
+    { header: 'Ghi chú áp dụng', key: 'ghi_chu', width: 35, align: 'left' },
+  ];
+  const rows = duties.map((d, i) => [
+    i + 1,
+    d.maCV,
+    d.tenCV,
+    d.nhomCV,
+    d.dieuKien,
+    d.heSoQuyDoi,
+    UNIT_DISPLAY_MAP[d.donViQuanLy] || 'Đơn vị khác',
+    d.ghiChu || '',
+  ]);
+  const ws = createStyledWorksheet(title, cols, rows, undefined, { hasSignatures: false, unitName });
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  const endRow = 9 + Math.max(1, rows.length);
+  return {
+    listFormula: `=${sheetName}!$B$10:$B$${endRow}`,
+    vlookupRange: `${sheetName}!$B$10:$F$${endRow}`,
+  };
+};
+
+const pickSamplePersonnel = (personnel: TemplatePersonnelItem[], preferredCodes: string[]): TemplatePersonnelItem[] => {
+  const byCode = new Map(personnel.map((p) => [p.maNhanSu.toUpperCase(), p]));
+  return preferredCodes.map((code, idx) => byCode.get(code.toUpperCase()) || personnel[idx % personnel.length]);
+};
+
+export const buildDepartmentExcelTemplateBytes = (
   dept: DepartmentUnit,
   currentPeriodName: string = 'Học kỳ 1 2026-2027',
-  nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai'
-) => {
+  nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai',
+  liveData?: TemplateLiveData
+): { fileName: string; bytes: Uint8Array } => {
   const periodLabel = currentPeriodName || 'Học kỳ 1 2026-2027';
   const wb = XLSX.utils.book_new();
+  const personnel = resolvePersonnelList(liveData?.personnelList);
+  const allDuties = (
+    liveData?.jobDuties && liveData.jobDuties.length > 0 ? liveData.jobDuties : INITIAL_JOB_DUTIES
+  ).filter((d) => d.trangThai !== 'inactive');
+  const dutyByCode = new Map(allDuties.map((d) => [d.maCV.toUpperCase(), d]));
+  const lastInputRowDefault = 9 + TEMPLATE_DATA_ROW_COUNT; // Dòng 109 mặc định
+  const personnelSheetRef = `DanhMuc_GiangVien!$B$10:$E$${9 + Math.max(1, personnel.length)}`;
+  const personnelListFormula = `=DanhMuc_GiangVien!$B$10:$B$${9 + Math.max(1, personnel.length)}`;
+  const { scoped: scopedPersonnel, scopeLabel } = filterPersonnelByFaculty(
+    personnel,
+    liveData?.targetFaculty
+  );
+
+  const conditionalFormats: SheetConditionalFormat[] = [];
+  const validations: SheetDataValidation[] = [
+    {
+      sheetIndex: 1,
+      sqref: `B10:B${lastInputRowDefault}`,
+      formula1: personnelListFormula,
+      promptTitle: 'Chọn Mã giảng viên',
+      prompt: 'Chọn mã từ danh sách người dùng; Họ tên, Học vị & Đơn vị sẽ tự động điền.',
+    },
+  ];
+  const syncPrimaryEndRow = (rowCount: number) => {
+    const endRow = 9 + Math.max(1, rowCount);
+    validations[0].sqref = `B10:B${endRow}`;
+    return endRow;
+  };
+  let outputFileName = getDepartmentTemplateFileName(dept, nckhTab);
+
+  const makeSttCell = (rowNum: number, cachedStt?: number) =>
+    buildFormulaCell(`IF(B${rowNum}="","",ROW()-9)`, cachedStt);
+  const makeNameCell = (rowNum: number, cachedName?: string) =>
+    buildFormulaCell(`IFERROR(VLOOKUP(B${rowNum},${personnelSheetRef},2,FALSE),"")`, cachedName);
+  const makeDegreeCell = (rowNum: number, cachedDegree?: string) =>
+    buildFormulaCell(`IFERROR(VLOOKUP(B${rowNum},${personnelSheetRef},3,FALSE),"")`, cachedDegree);
+  const makeUnitCell = (rowNum: number, cachedUnit?: string) =>
+    buildFormulaCell(`IFERROR(VLOOKUP(B${rowNum},${personnelSheetRef},4,FALSE),"")`, cachedUnit);
+
+  const buildRows = (builder: (rowNum: number, idx: number) => any[]) =>
+    Array.from({ length: TEMPLATE_DATA_ROW_COUNT }, (_, idx) => builder(10 + idx, idx));
+
+  // Lưu ý escape dấu ngoặc kép trong chuỗi công thức Excel nếu periodLabel có ký tự đặc biệt
+  const safePeriodFormulaStr = periodLabel.replace(/"/g, '""');
 
   if (dept === 'khao_thi') {
-    // 1. TRUNG TÂM KHẢO THÍ & ĐBCL
+    // 1. TRUNG TÂM KHẢO THÍ & ĐBCL: Điền sẵn (Số GV thuộc Khoa/Trường × 5 mã CV), chỉ nhập Số lượng
+    const examDuties = allDuties.filter((d) => d.donViQuanLy === 'khao_thi');
+    const examCatalogRef = `DanhMuc_MaCV_KhaoThi!$B$10:$F$${9 + Math.max(1, examDuties.length)}`;
+
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
       { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
-      { header: 'Ngày sinh', key: 'ngay_sinh', width: 14, align: 'center' },
-      { header: 'Số CCCD (*)', key: 'so_cccd', width: 18, isYellow: true, align: 'center' },
       { header: 'Học vị (*)', key: 'hoc_vi', width: 12, isYellow: true, align: 'center' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 26, isYellow: true, align: 'left' },
-      { header: 'Tên học phần thi (*)', key: 'ten_hoc_phan_thi', width: 38, isYellow: true, align: 'left' },
-      { header: 'Số ca coi thi', key: 'so_ca_coi_thi', width: 14, align: 'center' },
-      { header: 'Số bài chấm thi', key: 'so_bai_cham_thi', width: 16, align: 'center' },
-      { header: 'Số đề thi ra', key: 'so_de_thi_ra', width: 14, align: 'center' },
+      { header: 'Mã công việc (*)', key: 'ma_cv', width: 16, isYellow: true, align: 'center' },
+      { header: 'Tên công tác / Học phần thi (*)', key: 'ten_nhiem_vu', width: 42, isYellow: true, align: 'left' },
+      { header: 'Số lượng (Đề/Ca/Bài) (*)', key: 'so_luong', width: 22, isYellow: true, align: 'center' },
       { header: 'Đợt thi (*)', key: 'dot_thi', width: 22, isYellow: true, align: 'center' },
       { header: 'Ghi chú', key: 'ghi_chu', width: 32, align: 'left' },
     ];
 
-    const sampleRows: any[][] = [
-      [1, 'TDU00128', 'Mai Như Long', '18/09/1982', '092082001245', 'TS', 'Khoa Công nghệ thông tin', 'Hệ thống thông tin doanh nghiệp', 4, 120, 2, periodLabel, 'Coi thi ca sáng + Chấm thi tự luận'],
-      [2, 'TDU00215', 'Nguyễn Văn Hải', '10/05/1987', '092087003412', 'ThS', 'Khoa Công nghệ thông tin', 'Lập trình Web nâng cao', 6, 95, 1, periodLabel, 'Coi thi học kỳ tập trung'],
-      [3, 'TDU00089', 'Trần Thanh Dũng', '12/03/1975', '092075001188', 'PGS.TS', 'Khoa Dược - Điều dưỡng', 'Dược lý học đại cương', 3, 150, 2, periodLabel, 'Ra đề tự luận + chấm thi'],
-    ];
+    const prefilledPairs: Array<{ staff: TemplatePersonnelItem; duty: JobDutyItem }> = [];
+    for (const staff of scopedPersonnel) {
+      for (const duty of examDuties) {
+        prefilledPairs.push({ staff, duty });
+      }
+    }
+    const totalRows = Math.max(TEMPLATE_DATA_ROW_COUNT, prefilledPairs.length + EXTRA_DROPDOWN_BUFFER_ROWS);
+    const dynamicEndRow = syncPrimaryEndRow(totalRows);
+    validations.push({
+      sheetIndex: 1,
+      sqref: `F10:F${dynamicEndRow}`,
+      formula1: `=DanhMuc_MaCV_KhaoThi!$B$10:$B$${9 + Math.max(1, examDuties.length)}`,
+      promptTitle: 'Chọn Mã công việc Khảo thí',
+      prompt: 'Chọn mã công việc (RDTL, RDTN, CTHK, CTHK_SDH, CBHK); Tên công tác sẽ tự động điền.',
+    });
+
+    const rows = Array.from({ length: totalRows }, (_, idx) => {
+      const rowNum = 10 + idx;
+      const pair = idx < prefilledPairs.length ? prefilledPairs[idx] : undefined;
+      return [
+        makeSttCell(rowNum, pair ? idx + 1 : undefined),
+        pair ? pair.staff.maNhanSu : '',
+        makeNameCell(rowNum, pair?.staff.hoTen),
+        makeDegreeCell(rowNum, pair?.staff.hocVi),
+        makeUnitCell(rowNum, pair?.staff.donVi),
+        pair ? pair.duty.maCV : '',
+        buildFormulaCell(`IFERROR(VLOOKUP(F${rowNum},${examCatalogRef},2,FALSE),"")`, pair?.duty.tenCV),
+        '', // Để trống Số lượng; các dòng không nhập số lượng sẽ tự bỏ qua khi Import
+        buildFormulaCell(`IF(B${rowNum}="","","${safePeriodFormulaStr}")`, pair ? periodLabel : undefined),
+        pair ? `${pair.duty.heSoQuyDoi} giờ / ${pair.duty.dieuKien}` : '',
+      ];
+    });
 
     const ws = createStyledWorksheet(
-      `MẪU THÊM CÔNG TÁC RA ĐỀ, COI THI & CHẤM THI (${periodLabel.toUpperCase()})`,
+      `MẪU IMPORT CÔNG TÁC KHẢO THÍ (RA ĐỀ, COI THI, CHẤM BÀI) (${periodLabel.toUpperCase()})`,
       columns,
-      sampleRows
+      rows,
+      undefined,
+      {
+        subTitle: `${periodLabel} | ${scopeLabel}: ${scopedPersonnel.length} GV × ${examDuties.length} mã CV = ${prefilledPairs.length} dòng sẵn (chỉ điền Số lượng, dòng trống tự bỏ qua khi Import)`,
+        unitName: 'TRUNG TÂM KHẢO THÍ & ĐBCL',
+        groupByColIndex: 1,
+      }
     );
     XLSX.utils.book_append_sheet(wb, ws, 'Mau_Khao_Thi');
-    saveWorkbookToFile(wb, 'Mau_Khao_Thi_Coi_Cham_Thi_TDU_2026_2027.xlsx');
+    buildDutyLookupSheet(
+      wb,
+      examDuties,
+      'DanhMuc_MaCV_KhaoThi',
+      'BẢNG TRA CỨU MÃ CÔNG VIỆC TRUNG TÂM KHẢO THÍ & ĐBCL',
+      'TRUNG TÂM KHẢO THÍ & ĐBCL'
+    );
+    buildPersonnelLookupSheet(wb, personnel);
+    outputFileName = 'Mau_Khao_Thi_Coi_Cham_Thi_TDU_2026_2027.xlsx';
   } else if (dept === 'nckh') {
     // 2. PHÒNG QL NCKH & SAU ĐẠI HỌC (3 biểu mẫu rút gọn: Bài báo, Seminar, Đề tài NCKH)
+    const sampleStaff = pickSamplePersonnel(personnel, ['TDU00089', 'TDU00128', 'TDU00318']);
     if (nckhTab === 'bai_bao') {
       const columns: TemplateColumn[] = [
         { header: 'STT', key: 'stt', width: 6, align: 'center' },
@@ -556,20 +921,34 @@ export const generateDepartmentExcelTemplate = (
         { header: 'Số giờ quy đổi (*)', key: 'so_gio_quy_doi', width: 18, isYellow: true, align: 'center' },
         { header: 'Ghi chú', key: 'ghi_chu', width: 34, align: 'left' },
       ];
-
-      const sampleRows: any[][] = [
-        [1, 'TDU00089', 'Trần Thanh Dũng', 'PGS.TS', 'Khoa Dược - Điều dưỡng', 'Bioactive compounds from Mekong Delta medicinal plants (Scopus Q1)', 180, 'Tác giả chính (First Author)'],
-        [2, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'AI and Cloud Architectures in Modern University Management (ISI Q1)', 180, 'Tác giả chính (Q1)'],
-        [3, 'TDU00318', 'Nguyễn Thị Cẩm Tú', 'ThS', 'Khoa Quản trị kinh doanh', 'Nghiên cứu các yếu tố ảnh hưởng đến quyết định mua sắm trực tuyến của Gen Z', 60, 'Tác giả liên hệ'],
+      const sampleSpecs = [
+        { title: 'Bioactive compounds from Mekong Delta medicinal plants (Scopus Q1)', hours: 180, note: 'Tác giả chính (First Author)' },
+        { title: 'AI and Cloud Architectures in Modern University Management (ISI Q1)', hours: 180, note: 'Tác giả chính (Q1)' },
+        { title: 'Nghiên cứu các yếu tố ảnh hưởng đến quyết định mua sắm trực tuyến của Gen Z', hours: 60, note: 'Tác giả liên hệ' },
       ];
+      const rows = buildRows((rowNum, idx) => {
+        const s = idx < sampleSpecs.length ? sampleSpecs[idx] : undefined;
+        const sp = s ? sampleStaff[idx] : undefined;
+        return [
+          makeSttCell(rowNum, s ? idx + 1 : undefined),
+          sp ? sp.maNhanSu : '',
+          makeNameCell(rowNum, sp?.hoTen),
+          makeDegreeCell(rowNum, sp?.hocVi),
+          makeUnitCell(rowNum, sp?.donVi),
+          s ? s.title : '',
+          s ? s.hours : '',
+          s ? s.note : '',
+        ];
+      });
 
       const ws = createStyledWorksheet(
         `MẪU NHẬP LIỆU BÀI BÁO KHOA HỌC (SCOPUS/ISI/TẠP CHÍ) (${periodLabel.toUpperCase()})`,
         columns,
-        sampleRows
+        rows
       );
       XLSX.utils.book_append_sheet(wb, ws, 'Mau_Bai_Bao_NCKH');
-      saveWorkbookToFile(wb, 'Mau_NCKH_Bai_Bao_Khoa_Hoc_TDU_2026_2027.xlsx');
+      buildPersonnelLookupSheet(wb, personnel);
+      outputFileName = 'Mau_NCKH_Bai_Bao_Khoa_Hoc_TDU_2026_2027.xlsx';
     } else if (nckhTab === 'seminar') {
       const columns: TemplateColumn[] = [
         { header: 'STT', key: 'stt', width: 6, align: 'center' },
@@ -581,22 +960,35 @@ export const generateDepartmentExcelTemplate = (
         { header: 'Số giờ quy đổi (*)', key: 'so_gio_quy_doi', width: 18, isYellow: true, align: 'center' },
         { header: 'Ghi chú', key: 'ghi_chu', width: 34, align: 'left' },
       ];
-
-      const sampleRows: any[][] = [
-        [1, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'Ứng dụng Trí tuệ Nhân tạo và Dữ liệu lớn trong Giáo dục đại học', 30, 'Báo cáo viên chính cấp Khoa'],
-        [2, 'TDU00089', 'Trần Thanh Dũng', 'PGS.TS', 'Khoa Dược - Điều dưỡng', 'Phương pháp nghiên cứu phát triển thuốc mới từ dược liệu Tây Nam Bộ', 30, 'Báo cáo viên chuyên đề'],
-        [3, 'TDU00215', 'Nguyễn Văn Hải', 'ThS', 'Khoa Công nghệ thông tin', 'Xu hướng phát triển ứng dụng di động đa nền tảng với Flutter & React Native', 20, 'Báo cáo viên Seminar'],
+      const sampleSpecs = [
+        { title: 'Ứng dụng Trí tuệ Nhân tạo và Dữ liệu lớn trong Giáo dục đại học', hours: 30, note: 'Báo cáo viên chính cấp Khoa' },
+        { title: 'Phương pháp nghiên cứu phát triển thuốc mới từ dược liệu Tây Nam Bộ', hours: 30, note: 'Báo cáo viên chuyên đề' },
+        { title: 'Xu hướng phát triển ứng dụng di động đa nền tảng với Flutter & React Native', hours: 20, note: 'Báo cáo viên Seminar' },
       ];
+      const rows = buildRows((rowNum, idx) => {
+        const s = idx < sampleSpecs.length ? sampleSpecs[idx] : undefined;
+        const sp = s ? sampleStaff[idx] : undefined;
+        return [
+          makeSttCell(rowNum, s ? idx + 1 : undefined),
+          sp ? sp.maNhanSu : '',
+          makeNameCell(rowNum, sp?.hoTen),
+          makeDegreeCell(rowNum, sp?.hocVi),
+          makeUnitCell(rowNum, sp?.donVi),
+          s ? s.title : '',
+          s ? s.hours : '',
+          s ? s.note : '',
+        ];
+      });
 
       const ws = createStyledWorksheet(
         `MẪU NHẬP LIỆU BÁO CÁO SEMINAR & HỘI THẢO CHUYÊN ĐỀ (${periodLabel.toUpperCase()})`,
         columns,
-        sampleRows
+        rows
       );
       XLSX.utils.book_append_sheet(wb, ws, 'Mau_Seminar_NCKH');
-      saveWorkbookToFile(wb, 'Mau_NCKH_Seminar_Chuyen_De_TDU_2026_2027.xlsx');
+      buildPersonnelLookupSheet(wb, personnel);
+      outputFileName = 'Mau_NCKH_Seminar_Chuyen_De_TDU_2026_2027.xlsx';
     } else {
-      // Default: Đề tài NCKH
       const columns: TemplateColumn[] = [
         { header: 'STT', key: 'stt', width: 6, align: 'center' },
         { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 16, isYellow: true, align: 'center' },
@@ -607,20 +999,34 @@ export const generateDepartmentExcelTemplate = (
         { header: 'Số giờ quy đổi (*)', key: 'so_gio_quy_doi', width: 18, isYellow: true, align: 'center' },
         { header: 'Ghi chú', key: 'ghi_chu', width: 34, align: 'left' },
       ];
-
-      const sampleRows: any[][] = [
-        [1, 'TDU00089', 'Trần Thanh Dũng', 'PGS.TS', 'Khoa Dược - Điều dưỡng', 'Khảo sát và chiết xuất hoạt chất thảo dược phòng chống oxy hóa tại ĐBSCL', 220, 'Chủ nhiệm đề tài cấp Bộ (Nghiệm thu Đạt)'],
-        [2, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'Xây dựng hệ thống quản lý đào tạo và đối soát thanh toán thù lao TDU', 160, 'Chủ nhiệm đề tài cấp Trường'],
-        [3, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'Hướng dẫn 02 Học viên cao học bảo vệ thành công Luận văn Thạc sĩ ngành HTTT', 40, 'Cán bộ hướng dẫn chính (20 giờ/HV)'],
+      const sampleSpecs = [
+        { title: 'Khảo sát và chiết xuất hoạt chất thảo dược phòng chống oxy hóa tại ĐBSCL', hours: 220, note: 'Chủ nhiệm đề tài cấp Bộ (Nghiệm thu Đạt)' },
+        { title: 'Xây dựng hệ thống quản lý đào tạo và đối soát thanh toán thù lao TDU', hours: 160, note: 'Chủ nhiệm đề tài cấp Trường' },
+        { title: 'Hướng dẫn 02 Học viên cao học bảo vệ thành công Luận văn Thạc sĩ ngành HTTT', hours: 40, note: 'Cán bộ hướng dẫn chính (20 giờ/HV)' },
       ];
+      const rows = buildRows((rowNum, idx) => {
+        const s = idx < sampleSpecs.length ? sampleSpecs[idx] : undefined;
+        const sp = s ? sampleStaff[idx] : undefined;
+        return [
+          makeSttCell(rowNum, s ? idx + 1 : undefined),
+          sp ? sp.maNhanSu : '',
+          makeNameCell(rowNum, sp?.hoTen),
+          makeDegreeCell(rowNum, sp?.hocVi),
+          makeUnitCell(rowNum, sp?.donVi),
+          s ? s.title : '',
+          s ? s.hours : '',
+          s ? s.note : '',
+        ];
+      });
 
       const ws = createStyledWorksheet(
         `MẪU NHẬP LIỆU ĐỀ TÀI NGHIÊN CỨU KHOA HỌC & CÔNG TRÌNH (${periodLabel.toUpperCase()})`,
         columns,
-        sampleRows
+        rows
       );
       XLSX.utils.book_append_sheet(wb, ws, 'Mau_De_Tai_NCKH');
-      saveWorkbookToFile(wb, 'Mau_NCKH_De_Tai_Nghien_Cuu_TDU_2026_2027.xlsx');
+      buildPersonnelLookupSheet(wb, personnel);
+      outputFileName = 'Mau_NCKH_De_Tai_Nghien_Cuu_TDU_2026_2027.xlsx';
     }
   } else if (dept === 'do_an') {
     // 3. ĐỒ ÁN & KHÓA LUẬN
@@ -639,57 +1045,155 @@ export const generateDepartmentExcelTemplate = (
       { header: 'Ghi chú', key: 'ghi_chu', width: 30, align: 'left' },
     ];
 
-    const sampleRows: any[][] = [
-      [1, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'Hướng dẫn Khóa luận tốt nghiệp đại học ngành HTTT', 'KLTN_HTTT_K14', 2, 0, 'Hướng dẫn chính', 24, '12 giờ quy đổi / 1 SV'],
-      [2, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'Phản biện Khóa luận tốt nghiệp đại học K14', 'PB_KLTN_K14', 0, 3, 'Cán bộ phản biện', 9, '3 giờ quy đổi / 1 SV'],
-      [3, 'TDU00089', 'Trần Thanh Dũng', 'PGS.TS', 'Khoa Dược - Điều dưỡng', 'Chủ tịch Hội đồng khóa luận tốt nghiệp Dược sĩ', 'HD_KLTN_DUOC', 0, 4, 'Chủ tịch hội đồng', 6, '1.5 giờ quy đổi / 1 SV'],
+    const sampleStaff = pickSamplePersonnel(personnel, ['TDU00128', 'TDU00128', 'TDU00089']);
+    const sampleSpecs = [
+      { task: 'Hướng dẫn Khóa luận tốt nghiệp đại học ngành HTTT', cls: 'KLTN_HTTT_K14', sv: 2, luot: 0, role: 'Hướng dẫn chính', qc: 24, note: '12 giờ quy đổi / 1 SV' },
+      { task: 'Phản biện Khóa luận tốt nghiệp đại học K14', cls: 'PB_KLTN_K14', sv: 0, luot: 3, role: 'Cán bộ phản biện', qc: 9, note: '3 giờ quy đổi / 1 SV' },
+      { task: 'Chủ tịch Hội đồng khóa luận tốt nghiệp Dược sĩ', cls: 'HD_KLTN_DUOC', sv: 0, luot: 4, role: 'Chủ tịch hội đồng', qc: 6, note: '1.5 giờ quy đổi / 1 SV' },
     ];
+
+    const rows = buildRows((rowNum, idx) => {
+      const s = idx < sampleSpecs.length ? sampleSpecs[idx] : undefined;
+      const sp = s ? sampleStaff[idx] : undefined;
+      return [
+        makeSttCell(rowNum, s ? idx + 1 : undefined),
+        sp ? sp.maNhanSu : '',
+        makeNameCell(rowNum, sp?.hoTen),
+        makeDegreeCell(rowNum, sp?.hocVi),
+        makeUnitCell(rowNum, sp?.donVi),
+        s ? s.task : '',
+        s ? s.cls : '',
+        s ? s.sv : '',
+        s ? s.luot : '',
+        s ? s.role : '',
+        s ? s.qc : '',
+        s ? s.note : '',
+      ];
+    });
 
     const ws = createStyledWorksheet(
       `MẪU THÊM HƯỚNG DẪN & CHẤM ĐỒ ÁN, KHÓA LUẬN TỐT NGHIỆP (${periodLabel.toUpperCase()})`,
       columns,
-      sampleRows
+      rows
     );
     XLSX.utils.book_append_sheet(wb, ws, 'Mau_Do_An_Khoa_Luan');
-    saveWorkbookToFile(wb, 'Mau_Do_An_Khoa_Luan_Tot_Nghiep_TDU_2026_2027.xlsx');
+    buildPersonnelLookupSheet(wb, personnel);
+    outputFileName = 'Mau_Do_An_Khoa_Luan_Tot_Nghiep_TDU_2026_2027.xlsx';
   } else if (dept === 'co_van_hoc_tap') {
-    // 4. CỐ VẤN HỌC TẬP
+    // 4. CỐ VẤN HỌC TẬP: Điền sẵn 1 dòng/GV (CVHT); dòng nào GV kiêm nhiều lớp thì nhân bản dòng
+    const cvhtDuties = allDuties.filter((d) => d.maCV === 'CVHT' || d.donViQuanLy === 'ctsv');
+    const cvhtDuty = cvhtDuties[0];
+    const totalRows = Math.max(TEMPLATE_DATA_ROW_COUNT, scopedPersonnel.length + EXTRA_DROPDOWN_BUFFER_ROWS);
+    const dynamicEndRow = syncPrimaryEndRow(totalRows);
+    validations.push(
+      {
+        sheetIndex: 1,
+        sqref: `F10:F${dynamicEndRow}`,
+        formula1: `=DanhMuc_MaCV_CVHT!$B$10:$B$${9 + Math.max(1, cvhtDuties.length)}`,
+        promptTitle: 'Chọn Mã công việc CVHT',
+        prompt: 'Chọn mã CVHT từ danh mục.',
+      },
+      {
+        sheetIndex: 1,
+        sqref: `H10:H${dynamicEndRow}`,
+        formula1: '"A,B"',
+        promptTitle: 'Chọn Xếp loại CVHT',
+        prompt: 'Chọn A hoặc B để tự động tính số tiết định mức.',
+      },
+      {
+        sheetIndex: 1,
+        sqref: `J10:J${dynamicEndRow}`,
+        formula1: '"1,2,3"',
+        promptTitle: 'Chọn Số học kỳ (1-3)',
+        prompt: 'Số học kỳ thực hiện cố vấn trong năm (1, 2 hoặc 3).',
+      }
+    );
+
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
       { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
       { header: 'Học vị (*)', key: 'hoc_vi', width: 12, isYellow: true, align: 'center' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 26, isYellow: true, align: 'left' },
+      { header: 'Mã công việc (*)', key: 'ma_cv', width: 14, isYellow: true, align: 'center' },
       { header: 'Lớp phụ trách CVHT (*)', key: 'lop_phu_trach_cvht', width: 20, isYellow: true, align: 'center' },
-      { header: 'Số sinh viên lớp', key: 'so_sinh_vien', width: 16, align: 'center' },
+      { header: 'Xếp loại (A/B) (*)', key: 'xep_loai', width: 16, isYellow: true, align: 'center' },
+      { header: 'Số sinh viên lớp (*)', key: 'so_sinh_vien', width: 18, isYellow: true, align: 'center' },
+      { header: 'Số học kỳ (1-3) (*)', key: 'so_hk', width: 18, isYellow: true, align: 'center' },
       { header: 'Thời gian cố vấn', key: 'thoi_gian_co_van', width: 24, align: 'center' },
-      { header: 'Số tiết định mức QC (*)', key: 'so_tiet_dinh_muc_qc', width: 20, isYellow: true, align: 'center' },
-      { header: 'Đơn giá tiết (VNĐ)', key: 'don_gia_tiet', width: 18, align: 'right' },
+      { header: 'Số tiết QC (tự tính)', key: 'so_tiet_dinh_muc_qc', width: 20, align: 'right' },
       { header: 'Ghi chú', key: 'ghi_chu', width: 34, align: 'left' },
     ];
 
-    const sampleRows: any[][] = [
-      [1, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'CNTT14A', 65, periodLabel, 20, 180000, 'Theo Quyết định phân công Cố vấn học tập TDU'],
-      [2, 'TDU00318', 'Nguyễn Thị Cẩm Tú', 'ThS', 'Khoa Quản trị kinh doanh', 'QTKD15B', 55, periodLabel, 20, 150000, 'Theo Quyết định phân công Cố vấn học tập TDU'],
-    ];
+    const rows = Array.from({ length: totalRows }, (_, idx) => {
+      const rowNum = 10 + idx;
+      const sp = idx < scopedPersonnel.length ? scopedPersonnel[idx] : undefined;
+      const cvhtFormula = `IF(OR(H${rowNum}="",I${rowNum}="",J${rowNum}=""),"",ROUND(IF(UPPER(H${rowNum})="A",IF(I${rowNum}<=50,30,IF(I${rowNum}<=80,35,IF(I${rowNum}<=110,40,45))),IF(I${rowNum}<=50,20,IF(I${rowNum}<=80,25,IF(I${rowNum}<=110,30,35))))*J${rowNum}/3,2))`;
+      return [
+        makeSttCell(rowNum, sp ? idx + 1 : undefined),
+        sp ? sp.maNhanSu : '',
+        makeNameCell(rowNum, sp?.hoTen),
+        makeDegreeCell(rowNum, sp?.hocVi),
+        makeUnitCell(rowNum, sp?.donVi),
+        sp ? cvhtDuty?.maCV || 'CVHT' : '',
+        '',
+        '',
+        '',
+        '',
+        buildFormulaCell(`IF(B${rowNum}="","","${safePeriodFormulaStr}")`, sp ? periodLabel : undefined),
+        buildFormulaCell(cvhtFormula),
+        '',
+      ];
+    });
 
     const ws = createStyledWorksheet(
       `MẪU THÊM CÔNG TÁC CỐ VẤN HỌC TẬP (${periodLabel.toUpperCase()})`,
       columns,
-      sampleRows
+      rows,
+      undefined,
+      {
+        subTitle: `${periodLabel} | ${scopeLabel}: Đã điền sẵn ${scopedPersonnel.length} GV — Điền Lớp, Xếp loại (A/B), Sĩ số, Số HK (dòng trống tự bỏ qua)`,
+        unitName: 'PHÒNG CTCT - QLSV',
+        groupByColIndex: 1,
+      }
     );
     XLSX.utils.book_append_sheet(wb, ws, 'Mau_Co_Van_Hoc_Tap');
-    saveWorkbookToFile(wb, 'Mau_Co_Van_Hoc_Tap_TDU_2026_2027.xlsx');
+    buildDutyLookupSheet(
+      wb,
+      cvhtDuties,
+      'DanhMuc_MaCV_CVHT',
+      'BẢNG TRA CỨU MÃ CÔNG VIỆC CỐ VẤN HỌC TẬP',
+      'PHÒNG CTCT - QLSV'
+    );
+    buildPersonnelLookupSheet(wb, personnel);
+    outputFileName = 'Mau_Co_Van_Hoc_Tap_TDU_2026_2027.xlsx';
   } else if (dept === 'tuyen_sinh') {
-    // 5. TUYỂN SINH
+    // 5. TUYỂN SINH: Điền sẵn (Số GV thuộc Khoa/Trường × Mã CTTS), chỉ cần nhập Số ngày công tác
+    const tsDuties = allDuties.filter((d) => d.donViQuanLy === 'tuyen_sinh' || d.maCV === 'CTTS');
+    const tsCatalogRef = `DanhMuc_MaCV_TuyenSinh!$B$10:$F$${9 + Math.max(1, tsDuties.length)}`;
+    const prefilledPairs: Array<{ staff: TemplatePersonnelItem; duty: JobDutyItem }> = [];
+    for (const staff of scopedPersonnel) {
+      for (const duty of tsDuties) {
+        prefilledPairs.push({ staff, duty });
+      }
+    }
+    const totalRows = Math.max(TEMPLATE_DATA_ROW_COUNT, prefilledPairs.length + EXTRA_DROPDOWN_BUFFER_ROWS);
+    const dynamicEndRow = syncPrimaryEndRow(totalRows);
+    validations.push({
+      sheetIndex: 1,
+      sqref: `F10:F${dynamicEndRow}`,
+      formula1: `=DanhMuc_MaCV_TuyenSinh!$B$10:$B$${9 + Math.max(1, tsDuties.length)}`,
+      promptTitle: 'Chọn Mã công việc Tuyển sinh',
+      prompt: 'Chọn mã CTTS; tên nhiệm vụ tuyển sinh sẽ tự động điền.',
+    });
+
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
       { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
-      { header: 'Ngày sinh', key: 'ngay_sinh', width: 14, align: 'center' },
-      { header: 'Số CCCD (*)', key: 'so_cccd', width: 18, isYellow: true, align: 'center' },
       { header: 'Học vị (*)', key: 'hoc_vi', width: 12, isYellow: true, align: 'center' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 26, isYellow: true, align: 'left' },
+      { header: 'Mã công việc (*)', key: 'ma_cv', width: 14, isYellow: true, align: 'center' },
       { header: 'Nhiệm vụ tuyển sinh (*)', key: 'nhiem_vu_tuyen_sinh', width: 36, isYellow: true, align: 'left' },
       { header: 'Số ngày công tác (*)', key: 'so_ngay_cong_tac', width: 18, isYellow: true, align: 'center' },
       { header: 'Địa bàn / Trường THPT', key: 'dia_ban_truong_thpt', width: 36, align: 'left' },
@@ -697,20 +1201,98 @@ export const generateDepartmentExcelTemplate = (
       { header: 'Ghi chú', key: 'ghi_chu', width: 30, align: 'left' },
     ];
 
-    const sampleRows: any[][] = [
-      [1, 'TDU00318', 'Nguyễn Thị Cẩm Tú', '22/11/1988', '092088005671', 'ThS', 'Khoa Quản trị kinh doanh', 'Tư vấn hướng nghiệp tuyển sinh ĐBSCL', 5, 'Cụm trường THPT Hậu Giang & Sóc Trăng', periodLabel, 'Tư vấn trực tiếp tại các trường THPT'],
-      [2, 'TDU00215', 'Nguyễn Văn Hải', '10/05/1987', '092087003412', 'ThS', 'Khoa Công nghệ thông tin', 'Trực gian hàng tư vấn Ngày hội tuyển sinh', 3, 'Khuôn viên Trường ĐH Cần Thơ & ĐH Tây Đô', periodLabel, 'Tư vấn khối ngành Kỹ thuật - Công nghệ'],
-    ];
+    const rows = Array.from({ length: totalRows }, (_, idx) => {
+      const rowNum = 10 + idx;
+      const pair = idx < prefilledPairs.length ? prefilledPairs[idx] : undefined;
+      return [
+        makeSttCell(rowNum, pair ? idx + 1 : undefined),
+        pair ? pair.staff.maNhanSu : '',
+        makeNameCell(rowNum, pair?.staff.hoTen),
+        makeDegreeCell(rowNum, pair?.staff.hocVi),
+        makeUnitCell(rowNum, pair?.staff.donVi),
+        pair ? pair.duty.maCV : '',
+        buildFormulaCell(`IFERROR(VLOOKUP(F${rowNum},${tsCatalogRef},2,FALSE),"")`, pair?.duty.tenCV),
+        '', // Chỉ cần nhập Số ngày công tác cho GV có tham gia
+        '',
+        buildFormulaCell(`IF(B${rowNum}="","","${safePeriodFormulaStr}")`, pair ? periodLabel : undefined),
+        pair ? `${pair.duty.heSoQuyDoi} giờ / 1 ngày công tác` : '',
+      ];
+    });
 
     const ws = createStyledWorksheet(
       `MẪU THÊM CÔNG TÁC TƯ VẤN TUYỂN SINH & HƯỚNG NGHIỆP (${periodLabel.toUpperCase()})`,
       columns,
-      sampleRows
+      rows,
+      undefined,
+      {
+        subTitle: `${periodLabel} | ${scopeLabel}: ${scopedPersonnel.length} GV × ${tsDuties.length} mã CV = ${prefilledPairs.length} dòng sẵn (chỉ điền Số ngày công tác, dòng trống tự bỏ qua)`,
+        unitName: 'PHÒNG TUYỂN SINH & TRUYỀN THÔNG',
+        groupByColIndex: 1,
+      }
     );
     XLSX.utils.book_append_sheet(wb, ws, 'Mau_Tuyen_Sinh');
-    saveWorkbookToFile(wb, 'Mau_Tuyen_Sinh_Truyen_Thong_TDU_2026_2027.xlsx');
+    buildDutyLookupSheet(
+      wb,
+      tsDuties,
+      'DanhMuc_MaCV_TuyenSinh',
+      'BẢNG TRA CỨU MÃ CÔNG VIỆC PHÒNG TUYỂN SINH',
+      'PHÒNG TUYỂN SINH & TRUYỀN THÔNG'
+    );
+    buildPersonnelLookupSheet(wb, personnel);
+    outputFileName = 'Mau_Tuyen_Sinh_Truyen_Thong_TDU_2026_2027.xlsx';
   } else if (dept === 'cong_tac_khac') {
-    // 6. CÔNG TÁC KHÁC (HƯỚNG DẪN THỰC TẬP, ĐỒ ÁN MÔN HỌC, NIÊN LUẬN, CHUYÊN ĐỀ, PTN, ĐBCL...)
+    // 6. KHOA QUẢN LÝ / CÔNG TÁC KHÁC: Không nhân 19 mã; điền sẵn 1 dòng/GV kèm Dropdown Mã CV Khoa/PTN
+    const dutyCatalogRef = `DanhMuc_TraCuu_MaCV!$B$10:$F$${9 + Math.max(1, allDuties.length)}`;
+    const totalRows = Math.max(TEMPLATE_DATA_ROW_COUNT, scopedPersonnel.length + EXTRA_DROPDOWN_BUFFER_ROWS);
+    const dynamicEndRow = syncPrimaryEndRow(totalRows);
+    const courseProjectCodes = Array.from(
+      new Set([
+        'DAC1',
+        'DAC2',
+        ...allDuties
+          .filter((d) => d.kieuTinh === 'CREDIT_MULTIPLIER')
+          .map((d) => String(d.maCV || '').trim().toUpperCase()),
+      ])
+    ).filter(Boolean);
+    const courseOrExpr = courseProjectCodes.map((c) => `F10="${c}"`).join(',');
+    const courseAndNotExpr = courseProjectCodes.map((c) => `F10<>"${c}"`).join(',');
+
+    validations.push({
+      sheetIndex: 1,
+      sqref: `F10:F${dynamicEndRow}`,
+      formula1: `=DanhMuc_TraCuu_MaCV!$B$10:$B$${9 + Math.max(1, allDuties.length)}`,
+      promptTitle: 'Chọn Mã công việc',
+      prompt: 'Chọn Mã CV Khoa/PTN; Tên nhiệm vụ, Định mức & Số tiết QC tự động tính.',
+    });
+    validations.push({
+      sheetIndex: 1,
+      type: 'custom',
+      sqref: `I10:I${dynamicEndRow}`,
+      formula1: `=OR(${courseOrExpr})`,
+      allowBlank: true,
+      errorStyle: 'stop',
+      promptTitle: 'Số TC (Chỉ áp dụng ĐAMH)',
+      prompt: `Bị khóa ở các mã công việc khác. Chỉ nhập Số TC khi Mã CV là ${courseProjectCodes.join(', ')} (Đồ án môn học).`,
+      errorTitle: 'Ô Số TC đã bị khóa',
+      error: `Số TC chỉ áp dụng cho Đồ án môn học (${courseProjectCodes.join(', ')}). Vui lòng để trống ô này ở các mã công việc khác!`,
+    });
+    conditionalFormats.push(
+      {
+        sheetIndex: 1,
+        sqref: `I10:I${dynamicEndRow}`,
+        formula: `OR(${courseOrExpr})`,
+        style: 'active_yellow',
+        priority: 1,
+      },
+      {
+        sheetIndex: 1,
+        sqref: `I10:I${dynamicEndRow}`,
+        formula: `AND(${courseAndNotExpr})`,
+        style: 'locked_gray',
+        priority: 2,
+      }
+    );
+
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
       { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center' },
@@ -720,59 +1302,56 @@ export const generateDepartmentExcelTemplate = (
       { header: 'Mã công việc (*)', key: 'ma_cv', width: 16, isYellow: true, align: 'center' },
       { header: 'Tên nhiệm vụ / Công tác (*)', key: 'ten_nhiem_vu', width: 44, isYellow: true, align: 'left' },
       { header: 'Số lượng (SV/Lượt/Ngày) (*)', key: 'so_luong', width: 22, isYellow: true, align: 'center' },
+      { header: 'Số TC (ĐAMH)', key: 'so_tin_chi', width: 15, align: 'center' },
       { header: 'Đơn vị tính / Định mức', key: 'dieu_kien', width: 22, align: 'center' },
       { header: 'Thời gian / Căn cứ phân công', key: 'thoi_gian_phan_cong', width: 30, align: 'left' },
-      { header: 'Số tiết QC quy đổi (*)', key: 'so_tiet_qc_quy_doi', width: 20, isYellow: true, align: 'right' },
+      { header: 'Số tiết QC quy đổi (*)', key: 'so_tiet_qc_quy đổi'.replace('đổi', 'doi'), width: 20, isYellow: true, align: 'right' },
       { header: 'Ghi chú', key: 'ghi_chu', width: 32, align: 'left' },
     ];
 
-    const sampleRows: any[][] = [
-      [1, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'HDTT', 'Hướng dẫn thực tập tốt nghiệp / thực tế', 15, '1 ngày / 1 GV', 'Đợt 1 (15 ngày)', 30, '2 giờ quy đổi / 1 ngày'],
-      [2, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'DAC1', 'Đồ án môn học - Chấm 1', 6, '3 sinh viên', periodLabel, 6, '3 giờ / 3 SV'],
-      [3, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'NLC1', 'Niên luận ngành - Chấm 1', 2, '1 sinh viên', periodLabel, 8, '4 giờ / 1 SV'],
-      [4, 'TDU00128', 'Mai Như Long', 'TS', 'Khoa Công nghệ thông tin', 'HDDA', 'Đồ án, khóa luận tốt nghiệp - Hướng dẫn', 2, '1 sinh viên', periodLabel, 24, '12 giờ / 1 SV'],
-      [5, 'TDU00215', 'Nguyễn Văn Hải', 'ThS', 'Khoa Công nghệ thông tin', 'QPTN', 'Quản lý phòng thí nghiệm máy tính Lab 03', 1, '1 năm', 'Cả năm học (QĐ số 118/QĐ-ĐHTĐ)', 40, '40 giờ quy đổi / 1 năm'],
-      [6, 'TDU00089', 'Trần Thanh Dũng', 'PGS.TS', 'Khoa Dược - Điều dưỡng', 'CTDG', 'Chủ tịch Hội đồng đánh giá ĐBCL', 1, '1 hội đồng', 'Cả năm học (QĐ số 45/QĐ-ĐHTĐ)', 20, '20 giờ quy chuẩn / 1 năm'],
-    ];
+    const rows = Array.from({ length: totalRows }, (_, idx) => {
+      const rowNum = 10 + idx;
+      const sp = idx < scopedPersonnel.length ? scopedPersonnel[idx] : undefined;
+      const rowCourseOrExpr = courseProjectCodes.map((c) => `F${rowNum}="${c}"`).join(',');
+      const qcFormula = `IF(OR(F${rowNum}="",H${rowNum}=""),"",IF(OR(${rowCourseOrExpr}),ROUND(H${rowNum}*IF(I${rowNum}="",1,I${rowNum})*IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},5,FALSE),0),2),ROUND(H${rowNum}*IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},5,FALSE),0),2)))`;
+      return [
+        makeSttCell(rowNum, sp ? idx + 1 : undefined),
+        sp ? sp.maNhanSu : '',
+        makeNameCell(rowNum, sp?.hoTen),
+        makeDegreeCell(rowNum, sp?.hocVi),
+        makeUnitCell(rowNum, sp?.donVi),
+        '', // Chọn Mã CV theo thực tế phát sinh (nếu làm nhiều việc thì chèn thêm dòng)
+        buildFormulaCell(`IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},2,FALSE),"")`),
+        '',
+        '',
+        buildFormulaCell(`IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},4,FALSE),"")`),
+        buildFormulaCell(`IF(B${rowNum}="","","${safePeriodFormulaStr}")`, sp ? periodLabel : undefined),
+        buildFormulaCell(qcFormula),
+        '',
+      ];
+    });
 
     const ws = createStyledWorksheet(
       `MẪU THÊM CÔNG TÁC KHÁC & QUY ĐỔI GIỜ CHUẨN (${periodLabel.toUpperCase()})`,
       columns,
-      sampleRows
+      rows,
+      undefined,
+      {
+        subTitle: `${periodLabel} | ${scopeLabel}: Đã điền sẵn ${scopedPersonnel.length} GV — Chọn Mã CV + nhập Số lượng (chèn thêm dòng nếu 1 GV có nhiều công việc)`,
+        unitName: 'PHÒNG QUẢN LÝ ĐÀO TẠO',
+        groupByColIndex: 1,
+      }
     );
     XLSX.utils.book_append_sheet(wb, ws, 'Mau_Kekhai_Cong_Tac_Khac');
-
-    // Thêm Sheet 2: DanhMuc_TraCuu_MaCV để đơn vị tiện tra cứu 26 mã công việc chuẩn
-    const catalogColumns: TemplateColumn[] = [
-      { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Mã công việc (*)', key: 'ma_cv', width: 16, isYellow: true, align: 'center' },
-      { header: 'Tên nhiệm vụ / Hoạt động', key: 'ten_cv', width: 45, align: 'left' },
-      { header: 'Nhóm công tác', key: 'nhom_cv', width: 22, align: 'center' },
-      { header: 'Định mức / Điều kiện tính', key: 'dieu_kien', width: 22, align: 'center' },
-      { header: 'Hệ số giờ quy đổi', key: 'he_so_gio', width: 18, isYellow: true, align: 'right' },
-      { header: 'Đơn vị quản lý', key: 'don_vi_quan_ly', width: 20, align: 'center' },
-      { header: 'Ghi chú áp dụng', key: 'ghi_chu', width: 35, align: 'left' },
-    ];
-
-    const catalogRows = INITIAL_JOB_DUTIES.map((item, idx) => [
-      idx + 1,
-      item.maCV,
-      item.tenCV,
-      item.nhomCV,
-      item.dieuKien,
-      item.heSoQuyDoi,
-      item.donViQuanLy === 'khoa' ? 'Khoa chuyên môn' : item.donViQuanLy === 'dbcl' ? 'Ban ĐBCL' : 'Phòng Thí nghiệm',
-      item.ghiChu || '',
-    ]);
-
-    const wsCatalog = createStyledWorksheet(
+    buildDutyLookupSheet(
+      wb,
+      allDuties,
+      'DanhMuc_TraCuu_MaCV',
       'BẢNG TRA CỨU MÃ CÔNG VIỆC & HỆ SỐ QUY ĐỔI GIỜ CHUẨN - TRƯỜNG ĐH TÂY ĐÔ',
-      catalogColumns,
-      catalogRows
+      'PHÒNG QUẢN LÝ ĐÀO TẠO'
     );
-    XLSX.utils.book_append_sheet(wb, wsCatalog, 'DanhMuc_TraCuu_MaCV');
-
-    saveWorkbookToFile(wb, 'Mau_Cong_Tac_Khac_TDU_2026_2027.xlsx');
+    buildPersonnelLookupSheet(wb, personnel);
+    outputFileName = 'Mau_Cong_Tac_Khac_TDU_2026_2027.xlsx';
   } else {
     // 7. DEFAULT: PHÒNG ĐÀO TẠO - THANH TOÁN GIỜ GIẢNG
     const columns: TemplateColumn[] = [
@@ -796,22 +1375,112 @@ export const generateDepartmentExcelTemplate = (
       { header: 'Ghi chú', key: 'ghi_chu', width: 32, align: 'left' },
     ];
 
-    const sampleRows: any[][] = [
-      [1, 'TDU00128', 'Mai Như Long', 'Phát triển Hệ thống Thông tin Doanh nghiệp', 'CNTT14A', 65, 1, 45, 30, 1.25, 1.0, 'Lý thuyết', 'TS', 'Khoa Công nghệ thông tin', '102874639912', 'VietinBank CN Cần Thơ', periodLabel, 'Giảng dạy lý thuyết chính khóa'],
-      [2, 'TDU00128', 'Mai Như Long', 'Phát triển Hệ thống Thông tin Doanh nghiệp (Lab)', 'CNTT14A_LAB', 65, 2, 30, 30, 1.35, 1.1, 'Thực hành', 'TS', 'Khoa Công nghệ thông tin', '102874639912', 'VietinBank CN Cần Thơ', periodLabel, 'Thực hành phòng máy 2 nhóm'],
-      [3, 'TDU00089', 'Trần Thanh Dũng', 'Dược lý học đại cương', 'DUOC12A', 80, 1, 60, 45, 1.30, 1.0, 'Lý thuyết', 'PGS.TS', 'Khoa Dược - Điều dưỡng', '101994827110', 'Vietcombank CN Cần Thơ', periodLabel, 'Giảng dạy chính khóa'],
-      [4, 'TDU00318', 'Nguyễn Thị Cẩm Tú', 'Quản trị Chiến lược Doanh nghiệp', 'QTKD15B', 55, 1, 45, 45, 1.15, 1.0, 'Lý thuyết', 'ThS', 'Khoa Quản trị kinh doanh', '190334812903', 'Techcombank CN Cần Thơ', periodLabel, 'Giảng dạy chính khóa'],
-      [5, 'TDU00215', 'Nguyễn Văn Hải', 'Lập trình Ứng dụng Di động Flutter', 'CNTT15A', 50, 1, 45, 45, 1.15, 1.0, 'Lý thuyết', 'ThS', 'Khoa Công nghệ thông tin', '103847291048', 'BIDV CN Tây Đô', periodLabel, 'Giảng dạy chính khóa'],
+    const sampleStaff = pickSamplePersonnel(personnel, ['TDU00128', 'TDU00128', 'TDU00089', 'TDU00318', 'TDU00215']);
+    const sampleSpecs = [
+      { mon: 'Phát triển Hệ thống Thông tin Doanh nghiệp', lop: 'CNTT14A', sv: 65, nhom: 1, gmh: 45, tg: 30, hsl: 1.25, hstc: 1.0, loai: 'Lý thuyết', stk: '102874639912', bank: 'VietinBank CN Cần Thơ', note: 'Giảng dạy lý thuyết chính khóa' },
+      { mon: 'Phát triển Hệ thống Thông tin Doanh nghiệp (Lab)', lop: 'CNTT14A_LAB', sv: 65, nhom: 2, gmh: 30, tg: 30, hsl: 1.35, hstc: 1.1, loai: 'Thực hành', stk: '102874639912', bank: 'VietinBank CN Cần Thơ', note: 'Thực hành phòng máy 2 nhóm' },
+      { mon: 'Dược lý học đại cương', lop: 'DUOC12A', sv: 80, nhom: 1, gmh: 60, tg: 45, hsl: 1.30, hstc: 1.0, loai: 'Lý thuyết', stk: '101994827110', bank: 'Vietcombank CN Cần Thơ', note: 'Giảng dạy chính khóa' },
+      { mon: 'Quản trị Chiến lược Doanh nghiệp', lop: 'QTKD15B', sv: 55, nhom: 1, gmh: 45, tg: 45, hsl: 1.15, hstc: 1.0, loai: 'Lý thuyết', stk: '190334812903', bank: 'Techcombank CN Cần Thơ', note: 'Giảng dạy chính khóa' },
+      { mon: 'Lập trình Ứng dụng Di động Flutter', lop: 'CNTT15A', sv: 50, nhom: 1, gmh: 45, tg: 45, hsl: 1.15, hstc: 1.0, loai: 'Lý thuyết', stk: '103847291048', bank: 'BIDV CN Tây Đô', note: 'Giảng dạy chính khóa' },
     ];
+
+    const rows = buildRows((rowNum, idx) => {
+      const s = idx < sampleSpecs.length ? sampleSpecs[idx] : undefined;
+      const sp = s ? sampleStaff[idx] : undefined;
+      return [
+        makeSttCell(rowNum, s ? idx + 1 : undefined),
+        sp ? sp.maNhanSu : '',
+        makeNameCell(rowNum, sp?.hoTen),
+        s ? s.mon : '',
+        s ? s.lop : '',
+        s ? s.sv : '',
+        s ? s.nhom : '',
+        s ? s.gmh : '',
+        s ? s.tg : '',
+        s ? s.hsl : '',
+        s ? s.hstc : '',
+        s ? s.loai : '',
+        makeDegreeCell(rowNum, sp?.hocVi),
+        makeUnitCell(rowNum, sp?.donVi),
+        s ? s.stk : '',
+        s ? s.bank : '',
+        buildFormulaCell(`IF(B${rowNum}="","","${safePeriodFormulaStr}")`, s ? periodLabel : undefined),
+        s ? s.note : '',
+      ];
+    });
 
     const ws = createStyledWorksheet(
       `MẪU THÊM KHỐI LƯỢNG GIẢNG DẠY & THÙ LAO (${periodLabel.toUpperCase()})`,
       columns,
-      sampleRows
+      rows
     );
     XLSX.utils.book_append_sheet(wb, ws, 'Mau_Thanh_Toan_Gio_Giang');
-    saveWorkbookToFile(wb, 'Mau_Thanh_Toan_Gio_Giang_TDU_2026_2027.xlsx');
+    buildPersonnelLookupSheet(wb, personnel);
+    outputFileName = 'Mau_Thanh_Toan_Gio_Giang_TDU_2026_2027.xlsx';
   }
+
+  return {
+    fileName: outputFileName,
+    bytes: workbookToXlsxBytes(wb, validations, conditionalFormats),
+  };
+};
+
+export const generateDepartmentExcelTemplate = (
+  dept: DepartmentUnit,
+  currentPeriodName: string = 'Học kỳ 1 2026-2027',
+  nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai',
+  liveData?: TemplateLiveData
+) => {
+  const { fileName, bytes } = buildDepartmentExcelTemplateBytes(dept, currentPeriodName, nckhTab, liveData);
+  saveXlsxBytesToFile(bytes, fileName);
+};
+
+/**
+ * Tải mẫu Excel động lấy trực tiếp danh sách người dùng (/api/users) và danh mục Mã CV (/api/job-duties) từ MySQL.
+ * Tự động fallback về danh bạ chuẩn TDU nếu API chưa chạy.
+ */
+export const downloadDepartmentExcelTemplateLive = async (
+  dept: DepartmentUnit,
+  currentPeriodName: string = 'Học kỳ 1 2026-2027',
+  nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai',
+  targetFaculty?: string
+) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  const liveData: TemplateLiveData = { targetFaculty };
+
+  try {
+    const [usersRes, dutiesRes] = await Promise.allSettled([
+      fetch('/api/users', { signal: controller.signal }).then((r) => r.json()),
+      fetch('/api/job-duties', { signal: controller.signal }).then((r) => r.json()),
+    ]);
+
+    if (usersRes.status === 'fulfilled' && usersRes.value?.success && Array.isArray(usersRes.value.data)) {
+      const mappedUsers: TemplatePersonnelItem[] = usersRes.value.data
+        .filter((u: any) => u?.maNhanSu && u?.hoTen)
+        .map((u: any) => ({
+          maNhanSu: String(u.maNhanSu).trim(),
+          hoTen: stripAcademicTitle(String(u.hoTen)),
+          hocVi: normalizeShortDegree(u.hocHam, u.hocVi),
+          donVi: String(u.donVi || '').trim() || 'Trường ĐH Tây Đô',
+        }));
+      if (mappedUsers.length > 0) {
+        liveData.personnelList = mappedUsers;
+      }
+    }
+
+    if (dutiesRes.status === 'fulfilled' && dutiesRes.value?.success && Array.isArray(dutiesRes.value.data)) {
+      if (dutiesRes.value.data.length > 0) {
+        liveData.jobDuties = dutiesRes.value.data;
+      }
+    }
+  } catch {
+    // Fallback tự động về TDU_PERSONNEL_DIRECTORY & INITIAL_JOB_DUTIES
+  } finally {
+    clearTimeout(timer);
+  }
+
+  generateDepartmentExcelTemplate(dept, currentPeriodName, nckhTab, liveData);
 };
 
 /**

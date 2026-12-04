@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useConfirmDelete } from '../context/ConfirmDialogContext';
 import {
   Sliders,
@@ -30,7 +30,12 @@ import {
   X
 } from 'lucide-react';
 import { SystemConfiguration, PaymentPeriod } from '../types';
-import { INITIAL_JOB_DUTIES, JobDutyItem } from '../data/jobDutyCatalog';
+import {
+  INITIAL_JOB_DUTIES,
+  JobDutyItem,
+  JobDutyUnitType,
+  JobDutyFormulaType,
+} from '../data/jobDutyCatalog';
 import XLSX from 'xlsx-js-style';
 import { saveWorkbookToFile } from '../utils/excelTemplateGenerator';
 
@@ -118,22 +123,36 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
   const [activeTab, setActiveTab] = useState<'period' | 'quota' | 'rates' | 'security' | 'job_duties'>('period');
   const [isSaved, setIsSaved] = useState(false);
 
-  // Job Duties Catalog State
+  // Job Duties Catalog State (Đồng bộ trực tiếp với MySQL dm_cong_tac_khac)
   const [jobDuties, setJobDuties] = useState<JobDutyItem[]>(INITIAL_JOB_DUTIES);
   const [dutySearch, setDutySearch] = useState('');
   const [dutyGroupFilter, setDutyGroupFilter] = useState('all');
   const [dutyUnitFilter, setDutyUnitFilter] = useState('all');
   const [dutyStatusFilter, setDutyStatusFilter] = useState('all');
 
+  useEffect(() => {
+    fetch('/api/job-duties')
+      .then((res) => res.json())
+      .then((res) => {
+        if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+          setJobDuties(res.data);
+        }
+      })
+      .catch((err) => {
+        console.warn('Không tải được danh mục Mã CV từ MySQL, dùng cấu hình mặc định:', err);
+      });
+  }, []);
+
   // Duty Modal state
   const [isDutyModalOpen, setIsDutyModalOpen] = useState(false);
   const [editingDuty, setEditingDuty] = useState<JobDutyItem | null>(null);
   const [formMaCV, setFormMaCV] = useState('');
   const [formTenCV, setFormTenCV] = useState('');
-  const [formNhomCV, setFormNhomCV] = useState('Đồ án - Chuyên đề');
+  const [formNhomCV, setFormNhomCV] = useState('Đồ án môn học');
   const [formDieuKien, setFormDieuKien] = useState('1 sinh viên');
   const [formHeSo, setFormHeSo] = useState(1.0);
-  const [formDonVi, setFormDonVi] = useState<'khoa' | 'dbcl' | 'phong_thi_nghiem' | 'khac'>('khoa');
+  const [formKieuTinh, setFormKieuTinh] = useState<JobDutyFormulaType>('STANDARD');
+  const [formDonVi, setFormDonVi] = useState<JobDutyUnitType>('khoa');
   const [formTrangThai, setFormTrangThai] = useState<'active' | 'inactive'>('active');
   const [formGhiChu, setFormGhiChu] = useState('');
 
@@ -161,9 +180,10 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
     setEditingDuty(null);
     setFormMaCV('');
     setFormTenCV('');
-    setFormNhomCV('Đồ án - Chuyên đề');
+    setFormNhomCV('Đồ án môn học');
     setFormDieuKien('1 sinh viên');
     setFormHeSo(1.0);
+    setFormKieuTinh('STANDARD');
     setFormDonVi('khoa');
     setFormTrangThai('active');
     setFormGhiChu('');
@@ -177,56 +197,84 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
     setFormNhomCV(duty.nhomCV);
     setFormDieuKien(duty.dieuKien);
     setFormHeSo(duty.heSoQuyDoi);
+    setFormKieuTinh(duty.kieuTinh || 'STANDARD');
     setFormDonVi(duty.donViQuanLy);
     setFormTrangThai(duty.trangThai);
     setFormGhiChu(duty.ghiChu || '');
     setIsDutyModalOpen(true);
   };
 
-  const handleSaveDutySubmit = (e: React.FormEvent) => {
+  const handleSaveDutySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formMaCV.trim() || !formTenCV.trim()) {
       alert('Vui lòng nhập đầy đủ Mã CV và Tên công việc!');
       return;
     }
 
+    const payload = {
+      maCV: formMaCV.trim().toUpperCase(),
+      displayCode: editingDuty?.displayCode || formMaCV.trim().toUpperCase(),
+      tenCV: formTenCV.trim(),
+      nhomCV: formNhomCV.trim(),
+      dieuKien: formDieuKien.trim(),
+      heSoQuyDoi: Number(formHeSo) || 0,
+      kieuTinh: formKieuTinh,
+      donViQuanLy: formDonVi,
+      trangThai: formTrangThai,
+      ghiChu: formGhiChu.trim(),
+    };
+
     if (editingDuty) {
+      let updatedFromApi: JobDutyItem | null = null;
+      try {
+        const res = await fetch(`/api/job-duties/${encodeURIComponent(editingDuty.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data && data.success && data.data) {
+          updatedFromApi = data.data;
+        }
+      } catch (err) {
+        console.warn('Lỗi cập nhật Mã CV vào MySQL:', err);
+      }
+
       setJobDuties((prev) =>
         prev.map((d) =>
           d.id === editingDuty.id
-            ? {
-                ...d,
-                maCV: formMaCV.trim().toUpperCase(),
-                tenCV: formTenCV.trim(),
-                nhomCV: formNhomCV,
-                dieuKien: formDieuKien.trim(),
-                heSoQuyDoi: Number(formHeSo) || 0,
-                donViQuanLy: formDonVi,
-                trangThai: formTrangThai,
-                ghiChu: formGhiChu.trim(),
-              }
+            ? updatedFromApi || { ...d, ...payload }
             : d
         )
       );
     } else {
       const exists = jobDuties.some(
-        (d) => d.maCV.toUpperCase() === formMaCV.trim().toUpperCase()
+        (d) => d.maCV.toUpperCase() === payload.maCV
       );
       if (exists) {
-        alert(`Mã CV "${formMaCV.trim().toUpperCase()}" đã tồn tại trên hệ thống! Vui lòng chọn mã khác.`);
+        alert(`Mã CV "${payload.maCV}" đã tồn tại trên hệ thống! Vui lòng chọn mã khác.`);
         return;
       }
-      const newDuty: JobDutyItem = {
+
+      let createdFromApi: JobDutyItem | null = null;
+      try {
+        const res = await fetch('/api/job-duties', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data && data.success && data.data) {
+          createdFromApi = data.data;
+        }
+      } catch (err) {
+        console.warn('Lỗi thêm Mã CV vào MySQL:', err);
+      }
+
+      const newDuty: JobDutyItem = createdFromApi || {
         id: `cv-${Date.now()}`,
         stt: jobDuties.length + 1,
-        maCV: formMaCV.trim().toUpperCase(),
-        tenCV: formTenCV.trim(),
-        nhomCV: formNhomCV,
-        dieuKien: formDieuKien.trim(),
-        heSoQuyDoi: Number(formHeSo) || 0,
-        donViQuanLy: formDonVi,
-        trangThai: formTrangThai,
-        ghiChu: formGhiChu.trim(),
+        ...payload,
       };
       setJobDuties((prev) => [...prev, newDuty]);
     }
@@ -241,34 +289,66 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
       title: 'Xác nhận xóa Mã công việc',
       targetName: `[${code}] ${duty?.tenCV || ''}`,
       targetType: duty?.nhomCV || 'Mã định mức CV',
-      message: `Bạn có chắc chắn muốn xóa Mã CV "${code}" khỏi danh mục cấu hình?`,
+      message: `Bạn có chắc chắn muốn xóa Mã CV "${code}" khỏi danh mục cấu hình dùng chung?`,
       confirmText: 'Xóa Mã CV',
     });
     if (!ok) return;
+
+    try {
+      const res = await fetch(`/api/job-duties/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (data && !data.success) {
+        alert(data.message || 'Không thể xóa Mã CV này!');
+        return;
+      }
+    } catch (err) {
+      console.warn('Lỗi xóa Mã CV trong MySQL:', err);
+    }
+
     setJobDuties((prev) => prev.filter((d) => d.id !== id).map((d, idx) => ({ ...d, stt: idx + 1 })));
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2500);
   };
 
-  const handleToggleDutyStatus = (id: string) => {
+  const handleToggleDutyStatus = async (id: string) => {
+    const target = jobDuties.find((d) => d.id === id);
+    const nextStatus = target?.trangThai === 'active' ? 'inactive' : 'active';
     setJobDuties((prev) =>
-      prev.map((d) =>
-        d.id === id ? { ...d, trangThai: d.trangThai === 'active' ? 'inactive' : 'active' } : d
-      )
+      prev.map((d) => (d.id === id ? { ...d, trangThai: nextStatus } : d))
     );
+    try {
+      await fetch(`/api/job-duties/${encodeURIComponent(id)}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trangThai: nextStatus }),
+      });
+    } catch (err) {
+      console.warn('Lỗi cập nhật trạng thái Mã CV trong MySQL:', err);
+    }
   };
 
   const handleResetDuties = async () => {
     const ok = await confirmDelete({
-      title: 'Khôi phục danh mục Mã CV',
-      targetName: '26 mục chuẩn Quy chế chi tiêu TDU',
-      targetType: 'Cấu hình hệ thống',
-      message: 'Khôi phục toàn bộ danh mục Mã CV về 26 mục chuẩn theo Quy chế chi tiêu TDU?',
-      dangerNotice: 'Tất cả các mã công việc tùy biến hoặc mới thêm sẽ bị hoàn tác về mặc định.',
+      title: 'Khôi phục danh mục Mã CV dùng chung',
+      targetName: '26 mã chuẩn từ bộ 34 mục 04/TTGG',
+      targetType: 'Cấu hình hệ thống (MySQL)',
+      message: 'Khôi phục toàn bộ danh mục Mã CV dùng chung về chuẩn TDU (34 mục 04/TTGG)?',
+      dangerNotice: 'Các hệ số đã chỉnh sửa sẽ được đồng bộ lại về định mức chuẩn ban đầu trong MySQL.',
       confirmText: 'Khôi phục mặc định',
     });
     if (!ok) return;
-    setJobDuties(INITIAL_JOB_DUTIES);
+
+    try {
+      const res = await fetch('/api/job-duties/reset', { method: 'POST' });
+      const data = await res.json();
+      if (data && data.success && Array.isArray(data.data)) {
+        setJobDuties(data.data);
+      } else {
+        setJobDuties(INITIAL_JOB_DUTIES);
+      }
+    } catch {
+      setJobDuties(INITIAL_JOB_DUTIES);
+    }
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2500);
   };
@@ -296,6 +376,15 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
         ],
       ];
 
+      const unitLabelMap: Record<string, string> = {
+        khoa: 'Khoa chuyên môn',
+        khao_thi: 'Trung tâm Khảo thí',
+        tuyen_sinh: 'Phòng Tuyển sinh',
+        ctsv: 'P. CTSV / Khoa (CVHT)',
+        phong_thi_nghiem: 'Phòng Thí nghiệm',
+        dbcl: 'Ban TT & ĐBCL',
+        khac: 'Đơn vị khác',
+      };
       jobDuties.forEach((d, idx) => {
         rows.push([
           idx + 1,
@@ -304,7 +393,7 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
           d.nhomCV,
           d.dieuKien,
           d.heSoQuyDoi,
-          d.donViQuanLy === 'khoa' ? 'Khoa chuyên môn' : d.donViQuanLy === 'dbcl' ? 'Ban TT & ĐBCL' : 'Phòng Thí nghiệm',
+          unitLabelMap[d.donViQuanLy] || 'Đơn vị khác',
           d.trangThai === 'active' ? 'Đang áp dụng' : 'Tạm khóa',
           d.ghiChu || '',
         ]);
@@ -1414,8 +1503,11 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
                 >
                   <option value="all">Tất cả Đơn vị quản lý</option>
                   <option value="khoa">Khoa chuyên môn</option>
-                  <option value="dbcl">Ban TT & ĐBCL</option>
+                  <option value="khao_thi">Trung tâm Khảo thí</option>
+                  <option value="tuyen_sinh">Phòng Tuyển sinh</option>
+                  <option value="ctsv">P. CTSV / Khoa (CVHT)</option>
                   <option value="phong_thi_nghiem">Phòng Thí nghiệm</option>
+                  <option value="dbcl">Ban TT & ĐBCL</option>
                 </select>
 
                 {/* Trạng thái Filter */}
@@ -1485,15 +1577,34 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
                             {duty.dieuKien}
                           </td>
                           <td className="px-3 text-right border-r border-slate-100 font-mono font-bold text-slate-800">
-                            {duty.heSoQuyDoi} h
+                            {duty.kieuTinh === 'CVHT_FORMULA' ? (
+                              <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                                Theo thuật toán CVHT
+                              </span>
+                            ) : (
+                              <>
+                                {duty.heSoQuyDoi} h
+                                {duty.kieuTinh === 'CREDIT_MULTIPLIER' && (
+                                  <span className="ml-1 text-[10px] font-semibold text-amber-700">× TC</span>
+                                )}
+                              </>
+                            )}
                           </td>
                           <td className="px-3 border-r border-slate-100">
                             {duty.donViQuanLy === 'khoa' ? (
                               <span className="text-blue-700 font-medium">Khoa chuyên môn</span>
+                            ) : duty.donViQuanLy === 'khao_thi' ? (
+                              <span className="text-emerald-700 font-medium">TT Khảo thí</span>
+                            ) : duty.donViQuanLy === 'tuyen_sinh' ? (
+                              <span className="text-orange-700 font-medium">P. Tuyển sinh</span>
+                            ) : duty.donViQuanLy === 'ctsv' ? (
+                              <span className="text-indigo-700 font-medium">P. CTSV / Khoa</span>
                             ) : duty.donViQuanLy === 'dbcl' ? (
                               <span className="text-purple-700 font-medium">Ban TT & ĐBCL</span>
-                            ) : (
+                            ) : duty.donViQuanLy === 'phong_thi_nghiem' ? (
                               <span className="text-amber-700 font-medium">Phòng Thí nghiệm</span>
+                            ) : (
+                              <span className="text-slate-600 font-medium">Đơn vị khác</span>
                             )}
                           </td>
                           <td className="px-3 text-center border-r border-slate-100">
@@ -1624,30 +1735,48 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
                         </label>
                         <input
                           type="number"
-                          step="0.1"
+                          step="any"
                           min="0"
                           value={formHeSo}
                           onChange={(e) => setFormHeSo(Number(e.target.value))}
-                          placeholder="VD: 3.0"
+                          placeholder="VD: 1.0 hoặc 0.0625"
                           className="w-full h-[34px] px-3 rounded-lg border border-slate-300 font-mono font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#005325]"
                           required
                         />
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Kiểu tính giờ
+                        </label>
+                        <select
+                          value={formKieuTinh}
+                          onChange={(e) => setFormKieuTinh(e.target.value as JobDutyFormulaType)}
+                          className="w-full h-[34px] px-2.5 rounded-lg border border-slate-300 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#005325]"
+                        >
+                          <option value="STANDARD">Hệ số × Số lượng</option>
+                          <option value="CREDIT_MULTIPLIER">Hệ số × SL × Số TC</option>
+                          <option value="CVHT_FORMULA">Thuật toán CVHT</option>
+                        </select>
+                      </div>
+
                       <div>
                         <label className="block font-semibold text-slate-700 mb-1">
                           Đơn vị phụ trách quản lý
                         </label>
                         <select
                           value={formDonVi}
-                          onChange={(e) => setFormDonVi(e.target.value as any)}
+                          onChange={(e) => setFormDonVi(e.target.value as JobDutyUnitType)}
                           className="w-full h-[34px] px-2.5 rounded-lg border border-slate-300 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#005325]"
                         >
                           <option value="khoa">Khoa chuyên môn</option>
-                          <option value="dbcl">Ban TT & ĐBCL</option>
+                          <option value="khao_thi">TT Khảo thí</option>
+                          <option value="tuyen_sinh">P. Tuyển sinh</option>
+                          <option value="ctsv">P. CTSV / Khoa</option>
                           <option value="phong_thi_nghiem">Phòng Thí nghiệm</option>
+                          <option value="dbcl">Ban TT & ĐBCL</option>
                           <option value="khac">Đơn vị khác</option>
                         </select>
                       </div>

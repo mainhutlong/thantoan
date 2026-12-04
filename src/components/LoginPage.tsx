@@ -1,7 +1,158 @@
 import React, { useState, useEffect } from 'react';
-import { AlertCircle, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  RefreshCw,
+  BookOpen,
+  Building2,
+  GraduationCap,
+  FileCheck2,
+  FlaskConical,
+  Megaphone,
+  Users,
+  ShieldCheck,
+  ArrowRight,
+} from 'lucide-react';
 import logoTdu from '../assets/images/logo_tdu.jpg';
 import { FULL_PERSONNEL_245 } from '../data/fullPersonnel245';
+
+interface QuickLoginAccount {
+  key: string;
+  id: number;
+  label: string;
+  subtitle: string;
+  maNhanSu: string;
+  hoTen: string;
+  email: string;
+  chucVu: string;
+  donVi: string;
+  roles: string[];
+  roleName: string;
+  badgeColor: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const QUICK_ACCESS_ACCOUNTS: QuickLoginAccount[] = [
+  {
+    key: 'dao_tao',
+    id: 901,
+    label: 'Quản lý đào tạo',
+    subtitle: 'Chỉ thấy Thanh toán giờ giảng',
+    maNhanSu: 'TDU00901',
+    hoTen: 'Nguyễn Văn An',
+    email: 'daotao@tdu.edu.vn',
+    chucVu: 'Chuyên viên Quản lý đào tạo',
+    donVi: 'Phòng Đào tạo',
+    roles: ['PHONG_QUAN_LY_DAO_TAO'],
+    roleName: 'Phòng Quản lý Đào tạo',
+    badgeColor: 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100/80',
+    icon: BookOpen,
+  },
+  {
+    key: 'chuyen_vien_khoa',
+    id: 699,
+    label: 'Chuyên viên Khoa',
+    subtitle: 'Import Khoa quản lý (Khoa KTCN)',
+    maNhanSu: 'TDU00602',
+    hoTen: 'Trần Văn Minh',
+    email: 'chuyenvien.ktcn@tdu.edu.vn',
+    chucVu: 'Chuyên viên Khoa',
+    donVi: 'Khoa Kỹ thuật công nghệ',
+    roles: ['CHUYEN_VIEN_KHOA'],
+    roleName: 'Chuyên viên Khoa Kỹ thuật công nghệ',
+    badgeColor: 'bg-emerald-50 text-[#005325] border-emerald-200 hover:bg-emerald-100/80',
+    icon: Building2,
+  },
+  {
+    key: 'giang_vien',
+    id: 318,
+    label: 'Tài khoản Giảng viên',
+    subtitle: 'Tra cứu & xác nhận (Nguyễn Thị Cẩm Tú)',
+    maNhanSu: 'TDU00318',
+    hoTen: 'Nguyễn Thị Cẩm Tú',
+    email: 'camtu@tdu.edu.vn',
+    chucVu: 'Giảng viên cơ hữu',
+    donVi: 'Khoa Quản trị kinh doanh - Du lịch',
+    roles: ['GIANG_VIEN'],
+    roleName: 'Giảng viên',
+    badgeColor: 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100/80',
+    icon: GraduationCap,
+  },
+  {
+    key: 'khao_thi',
+    id: 224,
+    label: 'Chuyên viên TT Khảo thí & ĐBCL',
+    subtitle: 'Coi thi, chấm bài, ra đề (Phan Văn Tiến)',
+    maNhanSu: '01064033',
+    hoTen: 'Phan Văn Tiến',
+    email: 'pvtien@tdu.edu.vn',
+    chucVu: 'Chuyên viên',
+    donVi: 'Trung tâm Kiểm tra và Đảm bảo chất lượng giáo dục',
+    roles: ['TT_KHAO_THI'],
+    roleName: 'Chuyên viên TT Khảo thí & ĐBCL',
+    badgeColor: 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100/80',
+    icon: FileCheck2,
+  },
+  {
+    key: 'qlkh',
+    id: 931,
+    label: 'Quản lý khoa học (QLKH)',
+    subtitle: 'Nghiên cứu khoa học (3 tab)',
+    maNhanSu: 'TDU00931',
+    hoTen: 'Hoàng Đình Trọng',
+    email: 'qlkh@tdu.edu.vn',
+    chucVu: 'Trưởng phòng QLKH - HTQT',
+    donVi: 'Phòng Quản lý khoa học – Hợp tác quốc tế',
+    roles: ['PHONG_QLKH_HTQT'],
+    roleName: 'Phòng QLKH & HTQT',
+    badgeColor: 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100/80',
+    icon: FlaskConical,
+  },
+  {
+    key: 'tuyen_sinh',
+    id: 211,
+    label: 'Chuyên viên Tuyển sinh',
+    subtitle: 'Phòng Tuyển sinh import (Nguyễn Tài Lợi)',
+    maNhanSu: '01075001',
+    hoTen: 'Nguyễn Tài Lợi',
+    email: 'ntloi@tdu.edu.vn',
+    chucVu: 'Chuyên viên',
+    donVi: 'Phòng Tuyển sinh và Truyền thông',
+    roles: ['TUYEN_SINH'],
+    roleName: 'Chuyên viên Phòng Tuyển sinh',
+    badgeColor: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100/80',
+    icon: Megaphone,
+  },
+  {
+    key: 'cvht',
+    id: 197,
+    label: 'Phòng CTCT - QLSV (CVHT)',
+    subtitle: 'Import Cố vấn học tập (Trần Anh Tuấn)',
+    maNhanSu: '01070016',
+    hoTen: 'Trần Anh Tuấn',
+    email: 'tatuan@tdu.edu.vn',
+    chucVu: 'Chuyên viên',
+    donVi: 'Phòng Công tác chính trị - Quản lý sinh viên',
+    roles: ['UPLOAD_CVHT'],
+    roleName: 'Phòng Công tác chính trị - Quản lý sinh viên',
+    badgeColor: 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100/80',
+    icon: Users,
+  },
+  {
+    key: 'admin',
+    id: 1,
+    label: 'Quản trị hệ thống (Admin)',
+    subtitle: 'Toàn quyền tất cả phân hệ',
+    maNhanSu: '01067017',
+    hoTen: 'Mai Nhựt Long',
+    email: 'mnlong@tdu.edu.vn',
+    chucVu: 'Quản trị viên hệ thống',
+    donVi: 'Phòng Công nghệ thông tin',
+    roles: ['QUAN_TRI_VIEN_HE_THONG', 'SUPER_ADMIN'],
+    roleName: 'Quản trị viên hệ thống',
+    badgeColor: 'bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200/80',
+    icon: ShieldCheck,
+  },
+];
 
 interface LoginPageProps {
   onLoginSuccess: (user: any) => void;
@@ -95,6 +246,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         } else if (found?.donVi.toLowerCase().includes('tài chính') || found?.donVi.toLowerCase().includes('kế hoạch')) {
           role = 'PHONG_TAI_CHINH_KE_HOACH';
           roleName = 'Phòng Tài chính - Kế hoạch';
+        } else if (
+          found?.donVi.toLowerCase().includes('khảo thí') ||
+          found?.donVi.toLowerCase().includes('đảm bảo chất lượng')
+        ) {
+          role = 'TT_KHAO_THI';
+          roleName = 'Chuyên viên TT Khảo thí & ĐBCL';
+        } else if (found?.donVi.toLowerCase().includes('tuyển sinh')) {
+          role = 'TUYEN_SINH';
+          roleName = 'Chuyên viên Phòng Tuyển sinh';
+        } else if (
+          found?.donVi.toLowerCase().includes('công tác chính trị') ||
+          found?.donVi.toLowerCase().includes('quản lý sinh viên')
+        ) {
+          role = 'UPLOAD_CVHT';
+          roleName = 'Phòng Công tác chính trị - Quản lý sinh viên';
+        } else if (
+          found?.donVi.toLowerCase().startsWith('khoa') &&
+          found?.chucVu.toLowerCase().includes('chuyên viên')
+        ) {
+          role = 'CHUYEN_VIEN_KHOA';
+          roleName = `Chuyên viên ${found.donVi}`;
         }
 
         const fallbackUser = {
@@ -252,19 +424,39 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
     }
   };
 
+  const handleQuickLogin = (acc: QuickLoginAccount) => {
+    const userPayload = {
+      id: acc.id,
+      maNhanSu: acc.maNhanSu,
+      hoTen: acc.hoTen,
+      email: acc.email,
+      chucVu: acc.chucVu,
+      donVi: acc.donVi,
+      avatar: '',
+      roles: acc.roles,
+      roleNames: [acc.roleName],
+      permissions: ['QUICK_ACCESS'],
+    };
+    try {
+      localStorage.setItem('tdu_token', `quick-sso-${acc.key}-${Date.now()}`);
+      localStorage.setItem('tdu_auth_user', JSON.stringify(userPayload));
+    } catch {}
+    onLoginSuccess(userPayload);
+  };
+
   return (
-    <div className="h-screen max-h-[100dvh] w-full flex flex-col items-center justify-center bg-[#f8fafc] px-4 py-4 select-none overflow-hidden">
-      <div className="w-full max-w-[440px] sm:max-w-[460px] bg-white rounded-[28px] shadow-xl border border-slate-200/90 p-6 sm:p-8 flex flex-col items-center text-center animate-fadeIn">
+    <div className="min-h-screen min-h-[100dvh] w-full flex flex-col items-center justify-center bg-[#f8fafc] px-4 py-5 select-none overflow-y-auto">
+      <div className="w-full max-w-[620px] bg-white rounded-[28px] shadow-xl border border-slate-200/90 p-5 sm:p-7 flex flex-col items-center text-center animate-fadeIn">
         {/* Logo Trường Đại học Tây Đô */}
-        <div className="w-20 h-20 sm:w-22 sm:h-22 rounded-2xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-2 mb-3.5 overflow-hidden">
+        <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border border-slate-200/80 shadow-xs flex items-center justify-center p-1.5 mb-2.5 overflow-hidden">
           <img src={logoTdu} alt="TDU Logo" className="w-full h-full object-contain" />
         </div>
 
         {/* Tiêu đề Đăng nhập */}
-        <h1 className="text-[25px] sm:text-[28px] font-black text-slate-900 tracking-tight">
+        <h1 className="text-[22px] sm:text-[26px] font-black text-slate-900 tracking-tight">
           Đăng nhập
         </h1>
-        <p className="text-[14px] sm:text-[14.5px] font-medium text-slate-500 mt-1 mb-5 sm:mb-6">
+        <p className="text-[13.5px] sm:text-[14px] font-medium text-slate-500 mt-0.5 mb-4">
           Hệ thống thanh toán giờ giảng TDU
         </p>
 
@@ -322,6 +514,46 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               <span>Đăng nhập với Google</span>
             </button>
           )}
+        </div>
+
+        {/* Khu vực Tài khoản truy cập nhanh theo từng phân hệ */}
+        <div className="w-full mt-5 pt-4 border-t border-slate-200/80 text-left">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <span className="text-[11.5px] font-bold uppercase tracking-wide text-slate-600">
+              Truy cập nhanh theo phân hệ (Kiểm thử)
+            </span>
+            <span className="text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+              1 click vào thẳng module
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {QUICK_ACCESS_ACCOUNTS.map((acc) => {
+              const Icon = acc.icon;
+              return (
+                <button
+                  key={acc.key}
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => handleQuickLogin(acc)}
+                  className={`w-full text-left px-3 py-2 rounded-xl border transition-all flex items-center justify-between gap-2 cursor-pointer group ${acc.badgeColor}`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-white/80 border border-current/15 flex items-center justify-center shrink-0 shadow-2xs">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-bold leading-tight truncate">{acc.label}</div>
+                      <div className="text-[10.5px] opacity-80 leading-tight mt-0.5 truncate" title={`${acc.hoTen} (${acc.donVi})`}>
+                        {acc.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-3.5 h-3.5 shrink-0 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { TeachingRecord, FeedbackRowInfo } from '../types';
 import {
   Printer,
@@ -37,21 +37,34 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
   onToggleSelectRow,
   onSelectAllRows,
 }) => {
+  const lecturerRecords = useMemo(() => {
+    if (!maGV) return [];
+    return records.filter((r) => r.maGV === maGV);
+  }, [records, maGV]);
+
   const firstRec = useMemo(() => {
-    return records.find((r) => r.maGV === maGV) || {
+    return lecturerRecords[0] || {
       hoTen: 'Mai Như Long',
       khoaBoMon: 'Khoa Công nghệ thông tin',
       hocHamHocVi: 'TS',
     };
-  }, [records, maGV]);
+  }, [lecturerRecords]);
 
   const [donVi, setDonVi] = useState(firstRec.khoaBoMon || 'Khoa Công nghệ thông tin');
   const [hoTen, setHoTen] = useState(stripAcademicTitle(firstRec.hoTen) || 'Mai Như Long');
+
+  useEffect(() => {
+    if (firstRec.hoTen) {
+      setDonVi(firstRec.khoaBoMon || 'Khoa Công nghệ thông tin');
+      setHoTen(stripAcademicTitle(firstRec.hoTen));
+    }
+  }, [firstRec]);
   const [namHoc] = useState(academicYear);
   const [isEditable, setIsEditable] = useState(true);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
   const [totalHours, setTotalHours] = useState(0);
+  const [liveRows, setLiveRows] = useState<OtherDutyRow[]>(DEFAULT_OTHER_DUTIES_DATA);
 
   const handlePrint = () => {
     window.print();
@@ -76,13 +89,14 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
         'Điều kiện',
         'Quy đổi số giờ',
         'Số Lượng',
+        'Số TC (ĐAMH)',
         'Ghi chú thông tin',
         'Tổng số giờ theo công việc',
         'Xác nhận của các đơn vị',
       ],
     ];
 
-    DEFAULT_OTHER_DUTIES_DATA.forEach((r) => {
+    liveRows.forEach((r) => {
       rows.push([
         r.stt,
         r.nhom,
@@ -91,6 +105,7 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
         r.dieuKien,
         r.quyDoi > 0 ? r.quyDoi : '',
         r.soLuong !== '' ? r.soLuong : '',
+        r.isCourseProjectRow ? (r.soTinChi !== '' && r.soTinChi !== undefined ? r.soTinChi : '') : '-',
         r.ghiChu || '',
         r.tongGio !== null ? r.tongGio : '-',
         r.xacNhan || '',
@@ -106,6 +121,7 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
       '',
       '',
       '',
+      '',
       totalHours > 0 ? totalHours : '-',
       '',
     ]);
@@ -114,11 +130,11 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
 
     // Merge tiêu đề dòng 1, 2, 4, 5
     ws['!merges'] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 9 } },
-      { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } },
-      { s: { r: 3, c: 0 }, e: { r: 3, c: 9 } },
-      { s: { r: 4, c: 0 }, e: { r: 4, c: 9 } },
-      { s: { r: 6, c: 0 }, e: { r: 6, c: 9 } },
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 10 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 10 } },
+      { s: { r: 3, c: 0 }, e: { r: 3, c: 10 } },
+      { s: { r: 4, c: 0 }, e: { r: 4, c: 10 } },
+      { s: { r: 6, c: 0 }, e: { r: 6, c: 10 } },
     ];
 
     ws['!cols'] = [
@@ -126,9 +142,10 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
       { wch: 28 },
       { wch: 12 },
       { wch: 30 },
-      { wch: 20 },
+      { wch: 22 },
       { wch: 14 },
       { wch: 12 },
+      { wch: 14 },
       { wch: 24 },
       { wch: 18 },
       { wch: 20 },
@@ -142,7 +159,7 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
     };
 
     // Định dạng font Times New Roman và viền ô chuẩn TDU
-    const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:J50');
+    const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:K50');
     for (let R = range.s.r; R <= range.e.r; ++R) {
       for (let C = range.s.c; C <= range.e.c; ++C) {
         const cellRef = XLSX.utils.encode_cell({ r: R, c: C });
@@ -177,7 +194,7 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
           cell.s = {
             font: { name: 'Times New Roman', sz: 11, bold: true, color: { rgb: '005325' } },
             fill: { fgColor: { rgb: 'F1F5F9' } },
-            alignment: { vertical: 'center', horizontal: C === 8 ? 'right' : 'left' },
+            alignment: { vertical: 'center', horizontal: C === 9 ? 'right' : 'left' },
             border: {
               top: { style: 'thin', color: { rgb: '000000' } },
               bottom: { style: 'double', color: { rgb: '000000' } },
@@ -190,7 +207,7 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
             font: { name: 'Times New Roman', sz: 10, color: { rgb: '000000' } },
             alignment: {
               vertical: 'center',
-              horizontal: C === 0 || C === 2 ? 'center' : C >= 5 && C <= 8 ? 'right' : 'left',
+              horizontal: C === 0 || C === 2 || C === 7 ? 'center' : C === 5 || C === 6 || C === 9 ? 'right' : 'left',
             },
             border: thinBorder,
           };
@@ -214,7 +231,7 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
             <FileSpreadsheet className="w-4 h-4 text-[#005325] shrink-0" />
-            <span>Biểu mẫu: Bảng thống kê công tác khác (40 mục)</span>
+            <span>Biểu mẫu: Bảng thống kê công tác khác (34 mục)</span>
           </div>
 
           {allLecturers && allLecturers.length > 0 && onSelectLecturer && (
@@ -342,10 +359,12 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
             <span>Quý thầy cô nhập số lượng tại các ô màu vàng nhạt; khi hoàn tất ô sẽ tự động đổi màu và hệ thống tính quy chuẩn số giờ.</span>
           </div>
 
-          {/* 40-ROW TABLE */}
+          {/* 34-ROW TABLE */}
           <OtherDutiesSection
             isEditable={isEditable}
+            lecturerRecords={lecturerRecords}
             onTotalHoursChange={(tot) => setTotalHours(tot)}
+            onRowsChange={(updated) => setLiveRows(updated)}
             selectedRowIds={selectedRowIds}
             onToggleSelectRow={onToggleSelectRow}
             onSelectAllRows={onSelectAllRows}

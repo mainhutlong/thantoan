@@ -30,7 +30,9 @@ import { ThesisScheduleReport } from './components/ThesisScheduleReport';
 import { AdvisorScheduleReport } from './components/AdvisorScheduleReport';
 import { AdmissionScheduleReport } from './components/AdmissionScheduleReport';
 import { OtherDutiesScheduleReport } from './components/OtherDutiesScheduleReport';
-import { generateDepartmentExcelTemplate, exportDepartmentDataExcel, saveWorkbookToFile } from './utils/excelTemplateGenerator';
+import { downloadDepartmentExcelTemplateLive, exportDepartmentDataExcel, saveWorkbookToFile } from './utils/excelTemplateGenerator';
+import { findOrganizationUnit, normalizeOrgString } from './data/personnelCatalog';
+import { resolveEffectiveUserScope } from './utils/rolePermissions';
 import { SystemUsersPage } from './components/SystemUsersPage';
 import { SystemRoleGroupPage } from './components/SystemRoleGroupPage';
 import { SystemConfigPage, DEFAULT_PERIODS } from './components/SystemConfigPage';
@@ -110,7 +112,6 @@ export default function App() {
 
         if (
           uEmail === 'mnlong@tdu.edu.vn' ||
-          uEmail === 'lvlinh@tdu.edu.vn' ||
           uEmail === 'cvdanh@tdu.edu.vn' ||
           uCode === '01067017' ||
           roles.includes('QUAN_TRI_VIEN_HE_THONG') ||
@@ -136,15 +137,24 @@ export default function App() {
             r.includes('DAO_TAO') ||
             r.includes('TAI_CHINH') ||
             r.includes('KHAO_THI') ||
+            r.includes('TUYEN_SINH') ||
+            r.includes('UPLOAD_CVHT') ||
+            r.includes('CO_VAN_HOC_TAP') ||
+            r.includes('CHUYEN_VIEN_KHOA') ||
+            r.includes('UPLOAD_KHOA') ||
             r.includes('TO_CHUC') ||
             r.includes('DBCLGD') ||
             r.includes('QTTB') ||
-            r.includes('CTCT') ||
-            r.includes('TUYEN_SINH')
+            r.includes('CTCT')
           ) ||
           uDonVi.includes('đào tạo') ||
           uDonVi.includes('tài chính') ||
           uDonVi.includes('khảo thí') ||
+          uDonVi.includes('đảm bảo chất lượng') ||
+          uDonVi.includes('tuyển sinh') ||
+          uDonVi.includes('ctct') ||
+          uDonVi.includes('công tác chính trị') ||
+          uDonVi.includes('quản lý sinh viên') ||
           uDonVi.includes('tổ chức') ||
           uDonVi.includes('hành chính') ||
           uChucVu.includes('chuyên viên')
@@ -153,9 +163,9 @@ export default function App() {
         }
 
         if (
-          roles.some((r) => r.startsWith('KHOA_') || r.includes('QLKH')) ||
-          uDonVi.includes('khoa') ||
-          uDonVi.includes('qlkh')
+          roles.some((r) => r.includes('QLKH')) ||
+          uDonVi.includes('qlkh') ||
+          uDonVi.includes('khoa học')
         ) {
           return 'dean_faculty';
         }
@@ -277,19 +287,23 @@ export default function App() {
     } catch {}
     return INITIAL_ACCOUNTS[0];
   });
-  const [selectedLecturerMa, setSelectedLecturerMa] = useState<string>('TDU00128');
+  const [selectedLecturerMa, setSelectedLecturerMa] = useState<string>(() => currentAccount?.maGV || 'TDU00128');
 
   // Sidebar state - Default: Open on Desktop (>=1024px), Closed on Mobile (<1024px)
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
     return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
   });
-  const [activeSidebarItem, setActiveSidebarItem] = useState<string>('trang_chu');
+  const initialUserScope = resolveEffectiveUserScope(currentAccount, currentRole);
+  const [activeSidebarItem, setActiveSidebarItem] = useState<string>(() => initialUserScope.defaultSidebarItem);
 
   // Department Unit Selection ('all' | 'dao_tao' | 'khao_thi' | 'tuyen_sinh' | 'nckh' | 'cong_tac_khac')
-  const [selectedDepartment, setSelectedDepartment] = useState<DepartmentUnit>('dao_tao');
+  const [selectedDepartment, setSelectedDepartment] = useState<DepartmentUnit>(() => initialUserScope.defaultDepartment);
 
   // NCKH Sub-Tabs ('all' | 'bai_bao' | 'seminar' | 'de_tai')
   const [nckhTab, setNckhTab] = useState<'all' | 'bai_bao' | 'seminar' | 'de_tai'>('all');
+
+  // Công tác khác Sub-Tabs: 'tong_quat' (hiển thị toàn bộ Công tác khác) | 'khoa_quan_ly' (chỉ nhóm Khoa & PTN)
+  const [otherDutiesTab, setOtherDutiesTab] = useState<'tong_quat' | 'khoa_quan_ly'>(() => initialUserScope.defaultOtherDutiesTab);
 
   // Top Filter state - Khoa, Năm học, Học kỳ, Tên giảng viên, Môn giảng dạy
   const [filters, setFilters] = useState<FilterState>({
@@ -322,8 +336,16 @@ export default function App() {
     nguoiThucHien: '',
   });
 
-  // Data lists
-  const [teachingList, setTeachingList] = useState<TeachingRecord[]>(INITIAL_TEACHING_DATA);
+  // Khối Công tác khác lưu đồng bộ với bảng thanh_toan_cong_tac_khac trên MySQL
+  const isOtherDutyDept = (dept?: string) =>
+    Boolean(dept && ['khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an', 'cong_tac_khac'].includes(dept));
+
+  // Data lists (xóa sẵn dữ liệu mẫu Công tác khác để người dùng thực hiện quy trình từ dữ liệu sạch)
+  const [teachingList, setTeachingList] = useState<TeachingRecord[]>(() =>
+    INITIAL_TEACHING_DATA.filter(
+      (r) => !['khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an', 'cong_tac_khac'].includes(r.phongBanQuanLy)
+    )
+  );
 
   // Sync NCKH data from MySQL DB API
   const fetchNckhFromDb = useCallback(async () => {
@@ -375,9 +397,71 @@ export default function App() {
     }
   }, [currentPeriodName]);
 
+  // Sync Other Duties data from MySQL DB API (thanh_toan_cong_tac_khac)
+  const fetchOtherDutiesFromDb = useCallback(async () => {
+    try {
+      const res = await fetch('/api/other-duties');
+      const json = await res.json();
+      if (json.success && Array.isArray(json.data)) {
+        const dbRecords: TeachingRecord[] = json.data.map((row: any) => {
+          const gioQC = Number(row.gio_quy_chuan) || 0;
+          const donGia = Number(row.don_gia) || 150000;
+          const thanhTien = Number(row.thanh_tien) || Math.round(gioQC * donGia);
+          const noiDung = row.noi_dung_cong_tac || row.dm_ten_cv || 'Công tác khác';
+          return {
+            id: `other-duty-${row.id}`,
+            tt: Number(row.stt_file) || Number(row.id),
+            maGV: row.ma_giang_vien || '',
+            hoTen: row.ho_ten || '',
+            ngaySinh: '',
+            soCCCD: '',
+            hocHamHocVi: row.hoc_vi || 'ThS',
+            khoaBoMon: row.don_vi || 'Trường ĐH Tây Đô',
+            phongBanQuanLy: (row.phong_ban_quan_ly || 'cong_tac_khac') as TeachingRecord['phongBanQuanLy'],
+            maCV: row.ma_cong_viec || '',
+            tenCongViec: noiDung,
+            nhomCongViec: row.dm_nhom_hien_thi || '',
+            loaiHoatDong: row.dm_nhom_hien_thi || noiDung,
+            tenHocPhan: noiDung,
+            maLopHocPhan: `CTK_${row.ma_cong_viec || 'KHAC'}_${row.id}`,
+            soLuong: Number(row.so_luong) || 1,
+            soTinChi: Number(row.so_tin_chi) || 0,
+            donViTinh: row.don_vi_tinh || 'Lần',
+            quyDoiSoGio: Number(row.dm_he_so_gio) || 1,
+            soNgayCongTac: Number(row.so_luong) || 1,
+            lopCVHT: row.lop_cvht || undefined,
+            xepLoaiCVHT: row.xep_loai_cvht || undefined,
+            soSinhVien: Number(row.so_sinh_vien) || 0,
+            soHocKyCVHT: Number(row.so_hoc_ky_cvht) || 1,
+            diaBanTuyenSinh: row.dia_ban_tuyen_sinh || undefined,
+            tongSoGioTheoCV: gioQC,
+            tongTietQC: gioQC,
+            donGiaTiet: donGia,
+            tongTienThuLao: thanhTien,
+            thueTNCN: Math.round(thanhTien * 0.1),
+            thucNhan: Math.round(thanhTien * 0.9),
+            trangThai: 'da_so_hoa',
+            dotThanhToan: row.dot_thanh_toan || currentPeriodName,
+            ghiChuThongTin: row.ghi_chu || undefined,
+          };
+        });
+
+        setTeachingList((prev) => {
+          const nonOtherDuties = prev.filter(
+            (r) => !['khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an', 'cong_tac_khac'].includes(r.phongBanQuanLy)
+          );
+          return [...nonOtherDuties, ...dbRecords];
+        });
+      }
+    } catch (err) {
+      console.warn('Chưa thể kết nối API /api/other-duties (chế độ offline):', err);
+    }
+  }, [currentPeriodName]);
+
   useEffect(() => {
     fetchNckhFromDb();
-  }, [fetchNckhFromDb]);
+    fetchOtherDutiesFromDb();
+  }, [fetchNckhFromDb, fetchOtherDutiesFromDb]);
 
   // Đồng bộ phân quyền từ MySQL Database qua API /api/roles
   useEffect(() => {
@@ -607,15 +691,27 @@ export default function App() {
         r.includes('DAO_TAO') ||
         r.includes('TAI_CHINH') ||
         r.includes('KHAO_THI') ||
+        r.includes('TUYEN_SINH') ||
+        r.includes('UPLOAD_CVHT') ||
+        r.includes('CO_VAN_HOC_TAP') ||
+        r.includes('CHUYEN_VIEN_KHOA') ||
+        r.includes('UPLOAD_KHOA') ||
         r.includes('TO_CHUC') ||
         r.includes('DBCLGD')
       ) ||
       (user.donVi || '').toLowerCase().includes('đào tạo') ||
       (user.donVi || '').toLowerCase().includes('tài chính') ||
+      (user.donVi || '').toLowerCase().includes('khảo thí') ||
+      (user.donVi || '').toLowerCase().includes('đảm bảo chất lượng') ||
+      (user.donVi || '').toLowerCase().includes('tuyển sinh') ||
+      (user.donVi || '').toLowerCase().includes('ctct') ||
+      (user.donVi || '').toLowerCase().includes('công tác chính trị') ||
+      (user.donVi || '').toLowerCase().includes('quản lý sinh viên') ||
+      (user.chucVu || '').toLowerCase().includes('chuyên viên') ||
       user.vaiTroCode === 'chuyen_vien'
     ) {
       mappedRole = 'accountant_specialist';
-    } else if (roles.includes('PHONG_QLKH') || user.vaiTroCode === 'tro_ly') {
+    } else if (roles.some((r) => r.includes('PHONG_QLKH')) || user.vaiTroCode === 'tro_ly') {
       mappedRole = 'dean_faculty';
     } else {
       mappedRole = 'lecturer';
@@ -640,36 +736,14 @@ export default function App() {
     if (user.maNhanSu) {
       setSelectedLecturerMa(user.maNhanSu);
     }
+    setFilters((prev) => ({ ...prev, faculty: 'all' }));
     setIsAuthenticated(true);
 
-    // Tự động định tuyến ban đầu thông minh theo phân quyền đơn vị
-    const deptLower = (user.donVi || '').toLowerCase().trim();
-    const isSuper =
-      emailLower === 'mnlong@tdu.edu.vn' ||
-      emailLower === 'cvdanh@tdu.edu.vn' ||
-      uCode === '01067017' ||
-      roles.includes('QUAN_TRI_VIEN_HE_THONG') ||
-      roles.includes('SUPER_ADMIN') ||
-      mappedRole === 'admin' ||
-      isCustomAdmin;
-
-    const isDaoTao = !isSuper && deptLower.includes('đào tạo');
-    const isQLKH = !isSuper && (deptLower.includes('khoa học') || deptLower.includes('qlkh'));
-    const isTaiChinh = !isSuper && (deptLower.includes('tài chính') || deptLower.includes('kế hoạch'));
-
-    if (isDaoTao) {
-      setActiveSidebarItem('ke_khai_upload');
-      setSelectedDepartment('dao_tao');
-    } else if (isQLKH) {
-      setActiveSidebarItem('ke_khai_upload');
-      setSelectedDepartment('nckh');
-    } else if (isTaiChinh) {
-      setActiveSidebarItem('tong_thanh_toan');
-    } else if (!isSuper) {
-      setActiveSidebarItem('tra_cuu_giang_vien');
-    } else {
-      setActiveSidebarItem('trang_chu');
-    }
+    // Tự động định tuyến ban đầu chuẩn theo đúng phân hệ của tài khoản
+    const scope = resolveEffectiveUserScope(matchedAccount, mappedRole);
+    setOtherDutiesTab(scope.defaultOtherDutiesTab);
+    setSelectedDepartment(scope.defaultDepartment);
+    setActiveSidebarItem(scope.defaultSidebarItem);
   };
 
   const handleLogout = () => {
@@ -777,26 +851,65 @@ export default function App() {
     return true;
   };
 
+  // Helper dùng chung lọc theo chuyên mục và 5 mục con Công tác khác
+  const matchesCurrentSubView = (item: TeachingRecord): boolean => {
+    if (selectedDepartment === 'all') return true;
+    if (selectedDepartment === 'nckh') {
+      if (item.phongBanQuanLy !== 'nckh') return false;
+      return nckhTab === 'all' ? true : matchesNckhCategory(item, nckhTab);
+    }
+
+    const code = (item.maCV || '').trim().toUpperCase();
+    const isExamCode = ['RDTL', 'RDTN', 'CTHK', 'CTHK_SDH', 'CBHK'].includes(code);
+    const isAdmissionCode = code === 'CTTS';
+    const isAdvisorCode = code === 'CVHT';
+
+    if (selectedDepartment === 'khao_thi') {
+      return item.phongBanQuanLy === 'khao_thi' || (item.phongBanQuanLy === 'cong_tac_khac' && isExamCode);
+    }
+    if (selectedDepartment === 'tuyen_sinh') {
+      return item.phongBanQuanLy === 'tuyen_sinh' || (item.phongBanQuanLy === 'cong_tac_khac' && isAdmissionCode);
+    }
+    if (selectedDepartment === 'co_van_hoc_tap') {
+      return item.phongBanQuanLy === 'co_van_hoc_tap' || (item.phongBanQuanLy === 'cong_tac_khac' && isAdvisorCode);
+    }
+    if (selectedDepartment === 'cong_tac_khac') {
+      const isAnyOtherDuty = ['cong_tac_khac', 'khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an'].includes(
+        item.phongBanQuanLy
+      );
+      if (!isAnyOtherDuty) return false;
+      if (otherDutiesTab === 'khoa_quan_ly') {
+        if (item.phongBanQuanLy === 'do_an') return true;
+        return item.phongBanQuanLy === 'cong_tac_khac' && !isExamCode && !isAdmissionCode && !isAdvisorCode;
+      }
+      return true;
+    }
+
+    return item.phongBanQuanLy === selectedDepartment;
+  };
+
   // Filtered Teaching data
   const filteredTeaching = useMemo(() => {
     return teachingList.filter((item) => {
-      // 1. Filter by department if a sub-menu in Sidebar is selected
-      if (selectedDepartment !== 'all' && item.phongBanQuanLy !== selectedDepartment) {
+      // 1. Filter by department & sub-tabs (NCKH 3 tab / Công tác khác 5 mục)
+      if (!matchesCurrentSubView(item)) {
         return false;
-      }
-      // NCKH 3 sub-tabs filter: Bài báo, Seminar, Nghiên cứu khoa học
-      if (selectedDepartment === 'nckh' && nckhTab !== 'all') {
-        if (!matchesNckhCategory(item, nckhTab)) {
-          return false;
-        }
       }
       // 2. Filter by department in FilterSection
       if (filters.department !== 'all' && item.phongBanQuanLy !== filters.department) {
         return false;
       }
-      // 3. Filter by Faculty (Khoa / Bộ môn)
-      if (filters.faculty !== 'all' && item.khoaBoMon !== filters.faculty) {
-        return false;
+      // 3. Filter by Faculty (Khoa / Bộ môn) — hỗ trợ đối chiếu cả tên chuẩn TDU và tên rút gọn
+      if (filters.faculty !== 'all') {
+        const selectedUnit = findOrganizationUnit(filters.faculty);
+        const itemUnit = findOrganizationUnit(item.khoaBoMon || '');
+        const matchesFaculty =
+          selectedUnit && itemUnit
+            ? selectedUnit.id === itemUnit.id
+            : normalizeOrgString(item.khoaBoMon || '') === normalizeOrgString(filters.faculty);
+        if (!matchesFaculty) {
+          return false;
+        }
       }
       // Filter by Academic Year (Năm học)
       if (filters.academicYear !== 'all') {
@@ -1008,6 +1121,28 @@ export default function App() {
       } catch (err) {
         console.warn('Lỗi lưu NCKH đơn lẻ lên DB:', err);
       }
+    } else if (isOtherDutyDept(withPeriod.phongBanQuanLy)) {
+      try {
+        const res = await fetch('/api/other-duties/batch-import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            department: withPeriod.phongBanQuanLy,
+            subgroup: otherDutiesTab,
+            replace: false,
+            records: [withPeriod],
+            file_name: 'Nhap_Thu_Cong_Cong_Tac_Khac',
+            importer_email: currentAccount?.email,
+          }),
+        });
+        const json = await res.json();
+        if (json.success) {
+          await fetchOtherDutiesFromDb();
+          return;
+        }
+      } catch (err) {
+        console.warn('Lỗi lưu Công tác khác đơn lẻ lên DB:', err);
+      }
     }
     const exists = teachingList.some((r) => r.id === withPeriod.id);
     if (exists) {
@@ -1074,6 +1209,16 @@ export default function App() {
       } catch (err) {
         console.warn('Lỗi khi xóa dữ liệu NCKH của GV trên DB:', err);
       }
+    } else if ((isOtherDutyDept(selectedDepartment) || isOtherDutyDept(target.phongBanQuanLy)) && maGV) {
+      try {
+        const deptForDelete = isOtherDutyDept(selectedDepartment) ? selectedDepartment : target.phongBanQuanLy;
+        await fetch(
+          `/api/other-duties/lecturer/${encodeURIComponent(maGV)}?department=${deptForDelete}&subgroup=${otherDutiesTab}`,
+          { method: 'DELETE' }
+        );
+      } catch (err) {
+        console.warn('Lỗi khi xóa dữ liệu Công tác khác của GV trên DB:', err);
+      }
     }
     setTeachingList((prev) =>
       prev.filter((item) => {
@@ -1084,7 +1229,7 @@ export default function App() {
           return true;
         }
         if (selectedDepartment !== 'all') {
-          return !(item.maGV === maGV && item.phongBanQuanLy === selectedDepartment);
+          return !(item.maGV === maGV && matchesCurrentSubView(item));
         }
         return maGV ? item.maGV !== maGV : item.id !== id;
       })
@@ -1178,7 +1323,7 @@ export default function App() {
 
   // Load sample data
   const handleLoadSampleData = () => {
-    setTeachingList(INITIAL_TEACHING_DATA);
+    setTeachingList(INITIAL_TEACHING_DATA.filter((r) => !isOtherDutyDept(r.phongBanQuanLy)));
   };
 
   // Clear data back to empty state
@@ -1226,16 +1371,16 @@ export default function App() {
         } catch (err) {
           console.warn('Lỗi khi xóa bảng NCKH DB:', err);
         }
-      }
-      setTeachingList((prev) => {
-        if (selectedDepartment === 'nckh' && nckhTab !== 'all') {
-          return prev.filter((r) => {
-            if (r.phongBanQuanLy !== 'nckh') return true;
-            return !matchesNckhCategory(r, nckhTab);
+      } else if (isOtherDutyDept(selectedDepartment)) {
+        try {
+          await fetch(`/api/other-duties/clear?department=${selectedDepartment}&subgroup=${otherDutiesTab}`, {
+            method: 'DELETE',
           });
+        } catch (err) {
+          console.warn('Lỗi khi xóa bảng Công tác khác DB:', err);
         }
-        return prev.filter((r) => r.phongBanQuanLy !== selectedDepartment);
-      });
+      }
+      setTeachingList((prev) => prev.filter((r) => !matchesCurrentSubView(r)));
       setSelectedIds([]);
     } else {
       const ok = await confirmDelete({
@@ -1250,14 +1395,39 @@ export default function App() {
       if (!ok) {
         return;
       }
+      try {
+        await fetch('/api/other-duties/clear?department=all', { method: 'DELETE' });
+      } catch (err) {
+        console.warn('Lỗi khi xóa toàn bộ bảng Công tác khác DB:', err);
+      }
       setTeachingList([]);
       setSelectedIds([]);
     }
   };
 
-  // Excel Template Download per Department
-  const handleDownloadTemplate = () => {
-    generateDepartmentExcelTemplate(selectedDepartment, currentPeriodName, nckhTab);
+  // Xác định phạm vi Khoa để xuất sẵn danh sách GV trong Mẫu import (ưu tiên bộ lọc Khoa đang chọn -> Khoa của tài khoản -> Toàn trường)
+  const resolvedTemplateFaculty = useMemo(() => {
+    if (filters.faculty && filters.faculty !== 'all') {
+      return filters.faculty;
+    }
+    const acctDept = (currentAccount?.departmentName || '').trim();
+    if (
+      acctDept.toLowerCase().startsWith('khoa') ||
+      acctDept.toLowerCase().startsWith('bộ môn')
+    ) {
+      return acctDept;
+    }
+    return 'all';
+  }, [filters.faculty, currentAccount]);
+
+  // Excel Template Download per Department (tự động lấy danh sách người dùng & Mã CV từ MySQL theo Khoa)
+  const handleDownloadTemplate = async (templateDept?: DepartmentUnit) => {
+    await downloadDepartmentExcelTemplateLive(
+      templateDept || selectedDepartment,
+      currentPeriodName,
+      nckhTab,
+      resolvedTemplateFaculty
+    );
   };
 
   const handleExportDataTemplate = () => {
@@ -1269,7 +1439,11 @@ export default function App() {
     }
   };
 
-  const handleImportTeaching = async (records: TeachingRecord[], isAppend: boolean) => {
+  const handleImportTeaching = async (
+    records: TeachingRecord[],
+    isAppend: boolean
+  ): Promise<{ success: boolean; inserted?: number; message?: string }> => {
+    const hasOtherDutyRecords = records.some((r) => isOtherDutyDept(r.phongBanQuanLy));
     if (selectedDepartment === 'nckh') {
       try {
         if (!isAppend) {
@@ -1284,21 +1458,49 @@ export default function App() {
       } catch (err) {
         console.warn('Lỗi đồng bộ DB NCKH khi import:', err);
       }
+    } else if (isOtherDutyDept(selectedDepartment) || hasOtherDutyRecords) {
+      try {
+        const res = await fetch('/api/other-duties/batch-import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            department: selectedDepartment,
+            subgroup: otherDutiesTab,
+            replace: !isAppend,
+            records,
+            file_name: `Import_${selectedDepartment}.xlsx`,
+            importer_email: currentAccount?.email,
+          }),
+        });
+        const json = await res.json();
+        if (json.success) {
+          await fetchOtherDutiesFromDb();
+          return {
+            success: true,
+            inserted: Number(json.inserted) || records.length,
+            message: json.message,
+          };
+        }
+        return { success: false, message: json.message || 'Lỗi lưu dữ liệu vào MySQL' };
+      } catch (err) {
+        console.warn('Lỗi đồng bộ DB Công tác khác khi import:', err);
+      }
     }
 
     if (isAppend) {
       setTeachingList((prev) => [...prev, ...records]);
     } else {
       if (selectedDepartment !== 'all') {
-        // Thay thế chuyên biệt cho chuyên mục/phòng ban đang chọn (ví dụ NCKH), bảo lưu các chuyên mục khác
+        // Thay thế chuyên biệt cho chuyên mục/phòng ban (hoặc mục con Công tác khác) đang chọn
         setTeachingList((prev) => {
-          const keepOtherDepts = prev.filter((r) => r.phongBanQuanLy !== selectedDepartment);
+          const keepOtherDepts = prev.filter((r) => !matchesCurrentSubView(r));
           return [...keepOtherDepts, ...records];
         });
       } else {
         setTeachingList(records);
       }
     }
+    return { success: true, inserted: records.length };
   };
 
   // Bắt buộc đăng nhập bằng SSO: Nếu chưa đăng nhập thì hiển thị giao diện Đăng nhập
@@ -1321,6 +1523,8 @@ export default function App() {
         currentAccount={currentAccount}
         nckhTab={nckhTab}
         onSelectNckhTab={setNckhTab}
+        otherDutiesTab={otherDutiesTab}
+        onSelectOtherDutiesTab={setOtherDutiesTab}
       />
 
       {/* 2. Right Workspace Container: Top Header + Main Content */}
@@ -1661,7 +1865,7 @@ export default function App() {
                   <span>Quay lại danh sách</span>
                 </button>
                 <span className="text-[12.5px] font-bold text-[#005325]">
-                  Chi tiết bảng kê Công tác khác (40 mục) — Mã GV: {selectedOtherDutiesScheduleMaGV}
+                  Chi tiết bảng kê Công tác khác (34 mục) — Mã GV: {selectedOtherDutiesScheduleMaGV}
                 </span>
               </div>
               <div className="flex-1 w-full max-w-full min-w-0 overflow-auto p-2">
@@ -1754,6 +1958,8 @@ export default function App() {
                   onClearData={handleClearData}
                   selectedDepartment={selectedDepartment}
                   nckhTab={nckhTab}
+                  otherDutiesTab={otherDutiesTab}
+                  templateFacultyLabel={resolvedTemplateFaculty}
                 />
               </div>
 
@@ -1870,6 +2076,7 @@ export default function App() {
         currentPeriodName={currentPeriodName}
         onDownloadTemplate={handleDownloadTemplate}
         nckhTab={nckhTab}
+        targetFaculty={resolvedTemplateFaculty}
       />
 
       {/* Official Acceptance & Payment Minutes Modal */}

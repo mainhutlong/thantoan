@@ -6,6 +6,7 @@ import {
   X,
 } from 'lucide-react';
 import { PeriodStatus, UserRole, DepartmentUnit, UserAccount } from '../types';
+import { resolveEffectiveUserScope } from '../utils/rolePermissions';
 import tduLogo from '../assets/images/logo_tdu.jpg';
 import {
   IconTrangChu,
@@ -28,6 +29,8 @@ interface SidebarProps {
   currentAccount?: UserAccount;
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
   onSelectNckhTab?: (tab: 'all' | 'bai_bao' | 'seminar' | 'de_tai') => void;
+  otherDutiesTab?: 'tong_quat' | 'khoa_quan_ly';
+  onSelectOtherDutiesTab?: (tab: 'tong_quat' | 'khoa_quan_ly') => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -41,117 +44,55 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentAccount,
   nckhTab = 'all',
   onSelectNckhTab,
+  otherDutiesTab = 'tong_quat',
+  onSelectOtherDutiesTab,
 }) => {
   if (!isOpen) {
     return null;
   }
 
-  // Quyền hạn phân quyền hiển thị menu theo yêu cầu hệ thống TDU:
-  const email = (currentAccount?.email || '').toLowerCase().trim();
-  const dept = (currentAccount?.departmentName || '').toLowerCase().trim();
-  const chucVu = (currentAccount?.chucVu || currentAccount?.assignedModule || '').toLowerCase().trim();
-  const roleType = (currentAccount?.role || '').toLowerCase();
-  const staffCode = (currentAccount?.maGV || '').toLowerCase().trim();
+  const scope = resolveEffectiveUserScope(currentAccount, currentRole);
+  const {
+    isDaoTao,
+    isQLKH,
+    isChuyenVienKhoa,
+    isKhaoThi,
+    isTuyenSinh,
+    isCVHT,
+    isGiangVien,
+    canViewDanhMucGroup,
+    canViewThanhToanGioGiang,
+    canViewNCKH,
+    canViewCongTacKhacGroup,
+    canViewOtherTongQuat,
+    canViewOtherKhaoThi,
+    canViewOtherTuyenSinh,
+    canViewOtherCVHT,
+    canViewOtherKhoaQuanLy,
+    canViewThanhToanGroup,
+    canViewTraCuuGroup,
+    canViewTraCuuCaNhan,
+    canViewQuanLyPhanHoi,
+    canViewBaoCaoGroup,
+    canViewHeThongGroup,
+  } = scope;
 
-  // Kiểm tra vai trò Quản trị viên từ local storage & danh sách phân quyền
-  let isCustomSuperAdmin = false;
-  try {
-    const customRoles = JSON.parse(localStorage.getItem('tdu_custom_role_members') || '{}');
-    const adminMembers = customRoles['quan_tri_vien_he_thong'] || [];
-    if (
-      adminMembers.some(
-        (m: any) =>
-          (m.email && m.email.toLowerCase().trim() === email) ||
-          (m.code && m.code.toLowerCase().trim() === staffCode)
-      )
-    ) {
-      isCustomSuperAdmin = true;
-    }
+  const isAnyOtherSpecialty = isChuyenVienKhoa || isKhaoThi || isTuyenSinh || isCVHT;
+  const visibleOtherSubmenuCount = [
+    canViewOtherTongQuat,
+    canViewOtherKhaoThi,
+    canViewOtherTuyenSinh,
+    canViewOtherCVHT,
+    canViewOtherKhoaQuanLy,
+  ].filter(Boolean).length;
 
-    const fullRolesCache = JSON.parse(localStorage.getItem('tdu_roles_state_v3') || '[]');
-    const adminRoleObj = fullRolesCache.find(
-      (r: any) => r.id === 'quan_tri_vien_he_thong' || r.code === 'QUAN_TRI_VIEN_HE_THONG' || r.id === 1
-    );
-    if (adminRoleObj && Array.isArray(adminRoleObj.members)) {
-      if (
-        adminRoleObj.members.some(
-          (m: any) =>
-            (m.email && m.email.toLowerCase().trim() === email) ||
-            (m.code && m.code.toLowerCase().trim() === staffCode)
-        )
-      ) {
-        isCustomSuperAdmin = true;
-      }
-    }
-  } catch {}
-
-  const userRoles: string[] = (currentAccount as any)?.roles || [];
-
-  // 1. Quản trị hệ thống (Toàn quyền) - mnlong, lvlinh, cvdanh hoặc bất kỳ ai có vai trò admin/QUAN_TRI_VIEN_HE_THONG
-  const isSuperAdmin =
-    email === 'mnlong@tdu.edu.vn' ||
-    email.includes('mainhutlong') ||
-    email === 'lvlinh@tdu.edu.vn' ||
-    email.includes('lvlinh') ||
-    email === 'cvdanh@tdu.edu.vn' ||
-    staffCode === '01067017' ||
-    currentRole === 'admin' ||
-    roleType === 'admin' ||
-    userRoles.includes('QUAN_TRI_VIEN_HE_THONG') ||
-    userRoles.includes('SUPER_ADMIN') ||
-    isCustomSuperAdmin;
-
-  // 2. Phòng Quản lý Đào tạo: Thấy Thanh toán giờ giảng (toàn quyền) & Phản hồi của giảng viên
-  const isDaoTao =
-    !isSuperAdmin &&
-    (dept.includes('đào tạo') || dept.includes('dao tao'));
-
-  // 3. Phòng Quản lý khoa học và Hợp tác quốc tế: Thấy Nghiên cứu khoa học (toàn quyền) & Phản hồi của giảng viên
-  const isQLKH =
-    !isSuperAdmin &&
-    (dept.includes('khoa học') || dept.includes('qlkh') || dept.includes('hợp tác quốc tế'));
-
-  // 4. Phòng Tài chính - Kế hoạch: Xem được toàn bộ ngoại trừ (menu hệ thống)
-  const isTaiChinh =
-    !isSuperAdmin &&
-    (dept.includes('tài chính') || dept.includes('kế hoạch') || dept.includes('tai chinh'));
-
-  // 5. Cán bộ có chức vụ Giảng viên: Thấy menu tra cứu và phản hồi (toàn quyền) xem cái của mình
-  // lvlinh, cán bộ có chức vụ Giảng viên, giảng viên các khoa hoặc role lecturer
-  const isGiangVien =
-    !isSuperAdmin &&
-    !isDaoTao &&
-    !isQLKH &&
-    !isTaiChinh &&
-    (email.includes('lvlinh') ||
-      chucVu.includes('giảng viên') ||
-      chucVu.includes('giang vien') ||
-      chucVu.includes('gv') ||
-      dept.toLowerCase().startsWith('khoa') ||
-      roleType === 'lecturer');
-
-  // Điều kiện hiển thị từng phân hệ:
-  const canViewDanhMucGroup = isSuperAdmin || isTaiChinh || isDaoTao || isQLKH;
-  const canViewThanhToanGioGiang = isSuperAdmin || isTaiChinh || isDaoTao;
-  const canViewNCKH = isSuperAdmin || isTaiChinh || isQLKH;
-  const canViewCongTacKhac = isSuperAdmin || isTaiChinh;
-
-  const canViewThanhToanGroup = isSuperAdmin || isTaiChinh;
-
-  const canViewTraCuuGroup = isSuperAdmin || isTaiChinh || isDaoTao || isQLKH || isGiangVien;
-  const canViewTraCuuCaNhan = isSuperAdmin || isTaiChinh || isGiangVien;
-  const canViewQuanLyPhanHoi = isSuperAdmin || isTaiChinh || isDaoTao || isQLKH;
-
-  const canViewBaoCaoGroup = isSuperAdmin || isTaiChinh;
-
-  const canViewHeThongGroup = isSuperAdmin;
-
-  // Accordion state: Mặc định đóng tất cả các menu con lại, chỉ hiển thị menu cha
+  // Accordion state: Tự động mở đúng phân hệ người dùng đang phụ trách
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    danh_muc_thong_ke: isDaoTao || isQLKH,
+    danh_muc_thong_ke: isDaoTao || isQLKH || isAnyOtherSpecialty,
     nckh: isQLKH,
+    cong_tac_khac: isAnyOtherSpecialty,
     thanh_toan: false,
-    tra_cuu: isGiangVien || isDaoTao || isQLKH,
+    tra_cuu: isGiangVien,
     bao_cao: false,
     he_thong: false,
   });
@@ -194,12 +135,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
     activeItem === 'quan_ly_tai_khoan';
 
   // Tự động mở menu cha tương ứng khi người dùng chuyển trang
+  const isCongTacKhacDept =
+    selectedDepartment === 'cong_tac_khac' ||
+    selectedDepartment === 'khao_thi' ||
+    selectedDepartment === 'tuyen_sinh' ||
+    selectedDepartment === 'co_van_hoc_tap' ||
+    selectedDepartment === 'do_an';
+
   React.useEffect(() => {
     if (isDanhMucActive) {
       setExpandedSections((prev) => ({
         ...prev,
         danh_muc_thong_ke: true,
         ...(selectedDepartment === 'nckh' ? { nckh: true } : {}),
+        ...(isCongTacKhacDept ? { cong_tac_khac: true } : {}),
       }));
     } else if (isThanhToanActive) {
       setExpandedSections((prev) => ({ ...prev, thanh_toan: true }));
@@ -382,18 +331,134 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     </div>
                   )}
 
-                  {/* 3. Công tác khác (Bao gồm Tuyển sinh, Coi thi, CVHT...) */}
-                  {canViewCongTacKhac && (
-                    <button
-                      onClick={() => handleItemClick('ke_khai_upload', 'cong_tac_khac')}
-                      className={`w-full text-left px-3 py-1.5 rounded-lg flex items-center transition-all cursor-pointer text-[12.5px] ${
-                        isItemActive('ke_khai_upload', 'cong_tac_khac')
-                          ? 'bg-[#1a73e8] text-white font-medium shadow-xs'
-                          : 'text-slate-700 hover:bg-slate-100/80 hover:text-[#1a73e8]'
-                      }`}
-                    >
-                      <span className="truncate">Công tác khác</span>
-                    </button>
+                  {/* 3. Công tác khác (Hiển thị theo phân quyền: Admin/TC thấy 5 mục, đơn vị/Khoa thấy đúng mục phụ trách) */}
+                  {canViewCongTacKhacGroup && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toggleSection('cong_tac_khac');
+                          if (canViewOtherTongQuat) {
+                            onSelectOtherDutiesTab?.('tong_quat');
+                            onSelectItem('ke_khai_upload', 'cong_tac_khac');
+                          } else {
+                            onSelectOtherDutiesTab?.(scope.defaultOtherDutiesTab);
+                            onSelectItem('ke_khai_upload', scope.defaultDepartment);
+                          }
+                        }}
+                        className={`w-full text-left px-3 py-1.5 rounded-lg flex items-center justify-between transition-all cursor-pointer text-[12.5px] ${
+                          activeItem === 'ke_khai_upload' && isCongTacKhacDept
+                            ? 'bg-[#1a73e8] text-white font-medium shadow-xs'
+                            : 'text-slate-700 hover:bg-slate-100/80 hover:text-[#1a73e8]'
+                        }`}
+                      >
+                        <span className="truncate">Công tác khác</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold ${
+                              activeItem === 'ke_khai_upload' && isCongTacKhacDept
+                                ? 'bg-white/20 text-white'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {visibleOtherSubmenuCount} mục
+                          </span>
+                          {expandedSections.cong_tac_khac ? (
+                            <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                          )}
+                        </div>
+                      </button>
+
+                      {expandedSections.cong_tac_khac && (
+                        <div className="mt-1 pl-3 pr-1 py-1 space-y-0.5 border-l-2 border-[#93c5fd] ml-3 animate-fadeIn">
+                          {canViewOtherTongQuat && (
+                            <button
+                              onClick={() => {
+                                onSelectOtherDutiesTab?.('tong_quat');
+                                handleItemClick('ke_khai_upload', 'cong_tac_khac');
+                              }}
+                              className={`w-full text-left px-2 py-1 rounded text-[11.5px] transition-colors flex items-center gap-1.5 cursor-pointer ${
+                                isItemActive('ke_khai_upload', 'cong_tac_khac') && otherDutiesTab === 'tong_quat'
+                                  ? 'bg-blue-100/90 text-blue-900 font-bold'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-blue-700 font-medium'
+                              }`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></span>
+                              <span className="truncate">1. Tổng quát</span>
+                            </button>
+                          )}
+
+                          {canViewOtherKhaoThi && (
+                            <button
+                              onClick={() => handleItemClick('ke_khai_upload', 'khao_thi')}
+                              className={`w-full text-left px-2 py-1 rounded text-[11.5px] transition-colors flex items-center gap-1.5 cursor-pointer ${
+                                isItemActive('ke_khai_upload', 'khao_thi')
+                                  ? 'bg-violet-100/90 text-violet-900 font-bold'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-violet-700 font-medium'
+                              }`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-violet-500 shrink-0"></span>
+                              <span className="truncate" title="Dữ liệu coi thi, chấm bài, ra đề">
+                                {visibleOtherSubmenuCount > 1 ? '2. Coi thi, chấm bài, ra đề' : 'Coi thi, chấm bài, ra đề'}
+                              </span>
+                            </button>
+                          )}
+
+                          {canViewOtherTuyenSinh && (
+                            <button
+                              onClick={() => handleItemClick('ke_khai_upload', 'tuyen_sinh')}
+                              className={`w-full text-left px-2 py-1 rounded text-[11.5px] transition-colors flex items-center gap-1.5 cursor-pointer ${
+                                isItemActive('ke_khai_upload', 'tuyen_sinh')
+                                  ? 'bg-amber-100/90 text-amber-900 font-bold'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-amber-700 font-medium'
+                              }`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
+                              <span className="truncate">
+                                {visibleOtherSubmenuCount > 1 ? '3. Tuyển sinh' : 'Tuyển sinh'}
+                              </span>
+                            </button>
+                          )}
+
+                          {canViewOtherCVHT && (
+                            <button
+                              onClick={() => handleItemClick('ke_khai_upload', 'co_van_hoc_tap')}
+                              className={`w-full text-left px-2 py-1 rounded text-[11.5px] transition-colors flex items-center gap-1.5 cursor-pointer ${
+                                isItemActive('ke_khai_upload', 'co_van_hoc_tap')
+                                  ? 'bg-teal-100/90 text-teal-900 font-bold'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-teal-700 font-medium'
+                              }`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0"></span>
+                              <span className="truncate">
+                                {visibleOtherSubmenuCount > 1 ? '4. Cố vấn học tập' : 'Cố vấn học tập'}
+                              </span>
+                            </button>
+                          )}
+
+                          {canViewOtherKhoaQuanLy && (
+                            <button
+                              onClick={() => {
+                                onSelectOtherDutiesTab?.('khoa_quan_ly');
+                                handleItemClick('ke_khai_upload', 'cong_tac_khac');
+                              }}
+                              className={`w-full text-left px-2 py-1 rounded text-[11.5px] transition-colors flex items-center gap-1.5 cursor-pointer ${
+                                isItemActive('ke_khai_upload', 'cong_tac_khac') && otherDutiesTab === 'khoa_quan_ly'
+                                  ? 'bg-emerald-100/90 text-emerald-900 font-bold'
+                                  : 'text-slate-600 hover:bg-slate-100 hover:text-emerald-700 font-medium'
+                              }`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                              <span className="truncate">
+                                {visibleOtherSubmenuCount > 1 ? '5. Khoa quản lý' : 'Khoa quản lý'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               )}

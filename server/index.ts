@@ -5,6 +5,8 @@ import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import roleRoutes from './routes/roles.js';
 import nckhRoutes from './routes/nckh.js';
+import jobDutiesRoutes from './routes/jobDuties.js';
+import otherDutiesRoutes from './routes/otherDuties.js';
 import { testDbConnection } from './db.js';
 
 dotenv.config();
@@ -32,6 +34,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/roles', roleRoutes);
 app.use('/api/nckh', nckhRoutes);
+app.use('/api/job-duties', jobDutiesRoutes);
+app.use('/api/other-duties', otherDutiesRoutes);
 
 // Start server
 app.listen(PORT, async () => {
@@ -41,6 +45,8 @@ app.listen(PORT, async () => {
   console.log('👉 Users Endpoint: http://localhost:5000/api/users');
   console.log('👉 Roles Endpoint: http://localhost:5000/api/roles');
   console.log('👉 NCKH Endpoint: http://localhost:5000/api/nckh (Bài báo, Seminar, Đề tài)');
+  console.log('👉 Job Duties Endpoint: http://localhost:5000/api/job-duties (Danh mục Mã CV dùng chung)');
+  console.log('👉 Other Duties Endpoint: http://localhost:5000/api/other-duties (Dữ liệu Công tác khác)');
   console.log('========================================================');
 
   await testDbConnection();

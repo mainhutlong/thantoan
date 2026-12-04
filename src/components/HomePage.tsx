@@ -10,6 +10,7 @@ import {
   IconHeThong,
 } from './Sidebar3DIcons';
 import { ShieldAlert } from 'lucide-react';
+import { resolveEffectiveUserScope } from '../utils/rolePermissions';
 
 interface HomePageProps {
   onNavigate: (itemKey: string, department?: DepartmentUnit) => void;
@@ -23,123 +24,53 @@ export const HomePage: React.FC<HomePageProps> = ({
   currentAccount,
   currentRole,
 }) => {
-  const email = (currentAccount?.email || '').toLowerCase().trim();
-  const dept = (currentAccount?.departmentName || '').toLowerCase().trim();
-  const chucVu = (currentAccount?.chucVu || currentAccount?.assignedModule || '').toLowerCase().trim();
-  const roleType = (currentAccount?.role || '').toLowerCase();
+  const scope = resolveEffectiveUserScope(currentAccount, currentRole);
 
-  // Kiểm tra nếu tài khoản hiện tại được thêm vào vai trò Quản trị viên hệ thống
-  let isCustomSuperAdmin = false;
-  try {
-    const customRoles = JSON.parse(localStorage.getItem('tdu_custom_role_members') || '{}');
-    const adminMembers = customRoles['quan_tri_vien_he_thong'] || [];
-    const myCode = (currentAccount?.maGV || '').toLowerCase().trim();
-    if (
-      adminMembers.some(
-        (m: any) =>
-          (m.email && m.email.toLowerCase().trim() === email) ||
-          (m.code && m.code.toLowerCase().trim() === myCode)
-      )
-    ) {
-      isCustomSuperAdmin = true;
-    }
-
-    // Kiểm tra thêm từ cache toàn bộ roles 'tdu_roles_state_v3'
-    const fullRolesCache = JSON.parse(localStorage.getItem('tdu_roles_state_v3') || '[]');
-    const adminRoleObj = fullRolesCache.find(
-      (r: any) => r.id === 'quan_tri_vien_he_thong' || r.code === 'QUAN_TRI_VIEN_HE_THONG'
-    );
-    if (adminRoleObj && Array.isArray(adminRoleObj.members)) {
-      if (
-        adminRoleObj.members.some(
-          (m: any) =>
-            (m.email && m.email.toLowerCase().trim() === email) ||
-            (m.code && m.code.toLowerCase().trim() === myCode)
-        )
-      ) {
-        isCustomSuperAdmin = true;
-      }
-    }
-  } catch {}
-
-  const userRoles: string[] = (currentAccount as any)?.roles || [];
-
-  // 1. Quản trị viên hệ thống (Toàn quyền) - Admin, mnlong, lvlinh hoặc người dùng được thêm vào vai trò Quản trị
-  const isSuperAdmin =
-    email === 'mnlong@tdu.edu.vn' ||
-    email.includes('mainhutlong') ||
-    email === 'lvlinh@tdu.edu.vn' ||
-    email.includes('lvlinh') ||
-    currentRole === 'admin' ||
-    roleType === 'admin' ||
-    userRoles.includes('QUAN_TRI_VIEN_HE_THONG') ||
-    isCustomSuperAdmin;
-
-  // 2. Phòng Quản lý Đào tạo
-  const isDaoTao =
-    !isSuperAdmin &&
-    (dept.includes('đào tạo') || dept.includes('dao tao'));
-
-  // 3. Phòng Quản lý khoa học và Hợp tác quốc tế
-  const isQLKH =
-    !isSuperAdmin &&
-    (dept.includes('khoa học') || dept.includes('qlkh') || dept.includes('hợp tác quốc tế'));
-
-  // 4. Phòng Tài chính - Kế hoạch
-  const isTaiChinh =
-    !isSuperAdmin &&
-    (dept.includes('tài chính') || dept.includes('kế hoạch') || dept.includes('tai chinh'));
-
-  // 5. Cán bộ có chức vụ Giảng viên (kể cả lvlinh, cán bộ khoa, chức vụ Giảng viên)
-  const isGiangVien =
-    !isSuperAdmin &&
-    !isDaoTao &&
-    !isQLKH &&
-    !isTaiChinh &&
-    (email.includes('lvlinh') ||
-      chucVu.includes('giảng viên') ||
-      chucVu.includes('giang vien') ||
-      chucVu.includes('gv') ||
-      dept.toLowerCase().startsWith('khoa') ||
-      roleType === 'lecturer');
-
-  // Toàn bộ danh mục 7 module
+  // Toàn bộ danh mục phân hệ theo phân quyền hiện tại
   const ALL_MODULE_ITEMS = [
     {
       id: 'thanh_toan_gio_giang',
       title: 'Thanh toán giờ giảng',
       icon: IconGiangDay,
-      visible: isSuperAdmin || isTaiChinh || isDaoTao,
+      visible: scope.canViewThanhToanGioGiang,
       action: () => onNavigate('ke_khai_upload', 'dao_tao'),
     },
     {
       id: 'nghien_cuu_khoa_hoc',
       title: 'Nghiên cứu khoa học',
       icon: IconNghienCuuKH,
-      visible: isSuperAdmin || isTaiChinh || isQLKH,
+      visible: scope.canViewNCKH,
       action: () => onNavigate('ke_khai_upload', 'nckh'),
     },
     {
       id: 'cong_tac_khac',
-      title: 'Công tác khác',
+      title: scope.isKhaoThi
+        ? 'Coi thi, chấm bài, ra đề'
+        : scope.isTuyenSinh
+        ? 'Công tác tuyển sinh'
+        : scope.isCVHT
+        ? 'Cố vấn học tập'
+        : scope.isChuyenVienKhoa
+        ? 'Công tác khác (Khoa quản lý)'
+        : 'Công tác khác',
       icon: IconNgoaiGio,
-      visible: isSuperAdmin || isTaiChinh,
-      action: () => onNavigate('ke_khai_upload', 'cong_tac_khac'),
+      visible: scope.canViewCongTacKhacGroup,
+      action: () => onNavigate('ke_khai_upload', scope.defaultDepartment === 'dao_tao' || scope.defaultDepartment === 'nckh' ? 'cong_tac_khac' : scope.defaultDepartment),
     },
     {
       id: 'thanh_toan',
       title: 'Thanh toán',
       icon: IconThanhToanGroup,
-      visible: isSuperAdmin || isTaiChinh,
+      visible: scope.canViewThanhToanGroup,
       action: () => onNavigate('tong_thanh_toan'),
     },
     {
       id: 'tra_cuu_phan_hoi',
       title: 'Tra cứu và phản hồi',
       icon: IconTraCuuGroup,
-      visible: isSuperAdmin || isTaiChinh || isDaoTao || isQLKH || isGiangVien,
+      visible: scope.canViewTraCuuGroup,
       action: () => {
-        if (isDaoTao || isQLKH) {
+        if (scope.canViewQuanLyPhanHoi && !scope.canViewTraCuuCaNhan) {
           onNavigate('quan_ly_phan_hoi');
         } else {
           onNavigate('tra_cuu_giang_vien');
@@ -150,14 +81,14 @@ export const HomePage: React.FC<HomePageProps> = ({
       id: 'bao_cao',
       title: 'Báo cáo',
       icon: IconBaoCaoGroup,
-      visible: isSuperAdmin || isTaiChinh,
+      visible: scope.canViewBaoCaoGroup,
       action: () => onNavigate('nhap_lieu_phu_luc'),
     },
     {
       id: 'he_thong',
       title: 'Hệ thống',
       icon: IconHeThong,
-      visible: isSuperAdmin,
+      visible: scope.canViewHeThongGroup,
       action: () => onNavigate('he_thong_nguoi_dung'),
     },
   ];

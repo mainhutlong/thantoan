@@ -403,7 +403,7 @@ export const TotalPaymentPage: React.FC<TotalPaymentPageProps> = ({
               <span>Quay lại bảng tổng thanh toán</span>
             </button>
             <span className="text-[12.5px] font-semibold text-[#005325]">
-              Chi tiết bảng kê Công tác khác & ĐBCL (40 mục) — Mã GV: {selectedOtherDutiesScheduleMaGV}
+              Chi tiết bảng kê Công tác khác (34 mục) — Mã GV: {selectedOtherDutiesScheduleMaGV}
             </span>
           </div>
           <div className="flex-1 overflow-auto p-2">
