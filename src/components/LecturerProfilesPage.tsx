@@ -20,6 +20,7 @@ import {
   Check
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { saveWorkbookToFile } from '../utils/excelTemplateGenerator';
 
 export interface LecturerContract {
   id: string;
@@ -287,7 +288,7 @@ export const LecturerProfilesPage: React.FC = () => {
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Danh_Sach_Giang_Vien_Hop_Dong');
-    XLSX.writeFile(wb, 'Ho_So_Giang_Vien_Va_Hop_Dong_TDU_2024.xlsx');
+    saveWorkbookToFile(wb, 'Ho_So_Giang_Vien_Va_Hop_Dong_TDU_2024.xlsx');
   };
 
   const facultyOptions = [

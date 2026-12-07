@@ -138,7 +138,7 @@ export function buildOtherDutiesRowsFromRecords(
     const row = base[targetIdx];
     const qty =
       Number(rec.soLuong ?? rec.soNgayCongTac ?? rec.soDeTaiHuongDan ?? rec.soNhiemVuKiemNhiem ?? 0) ||
-      (row.quyDoi > 0 && rec.tongTietQC > 0 ? Number((rec.tongTietQC / row.quyDoi).toFixed(2)) : 1);
+      (row.quyDoi > 0 && rec.tongTietQC > 0 ? Number((rec.tongTietQC / row.quyDoi).toFixed(2)) : 0);
     const tc = rec.soTinChi && rec.soTinChi > 0 ? rec.soTinChi : row.soTinChi;
 
     const prevQty = row.soLuong === '' ? 0 : Number(row.soLuong) || 0;
@@ -385,14 +385,11 @@ export const OtherDutiesSection: React.FC<OtherDutiesSectionProps> = ({
               <th className="w-[65px] px-1 py-1 border border-black font-semibold text-center bg-[#ffff99]">
                 Số TC<br />(ĐAMH)
               </th>
-              <th className="w-[130px] px-1.5 py-1 border border-black font-semibold text-center bg-[#ffff99]">
-                Ghi chú<br />thông tin
-              </th>
-              <th className="w-[75px] px-1 py-1 border border-black font-semibold text-center">
+              <th className="w-[80px] px-1 py-1 border border-black font-semibold text-center">
                 Tổng số giờ<br />theo công việc
               </th>
-              <th className="w-[110px] px-1.5 py-1 border border-black font-semibold text-center">
-                Xác nhận<br />của các đơn vị
+              <th className="w-[150px] px-1.5 py-1 border border-black font-semibold text-center bg-[#ffff99]">
+                Ghi chú<br />thông tin
               </th>
             </tr>
           </thead>
@@ -549,6 +546,18 @@ export const OtherDutiesSection: React.FC<OtherDutiesSectionProps> = ({
                     )}
                   </td>
 
+                  {/* Tổng số giờ theo công việc */}
+                  {subGroup.isFirst && (
+                    <td
+                      rowSpan={subGroup.rowSpan}
+                      className="px-1 py-0.5 border border-black text-center font-medium text-red-600 bg-white align-middle"
+                    >
+                      {row.tongGio !== null && row.tongGio > 0
+                        ? row.tongGio.toFixed(row.tongGio % 1 === 0 ? 0 : 2).replace('.', ',')
+                        : '-'}
+                    </td>
+                  )}
+
                   {/* Ghi chú thông tin (Yellow highlight input) */}
                   <td
                     className={`px-1.5 py-0 border border-black ${
@@ -567,40 +576,13 @@ export const OtherDutiesSection: React.FC<OtherDutiesSectionProps> = ({
                       <span>{row.ghiChu || ''}</span>
                     )}
                   </td>
-
-                  {/* Tổng số giờ theo công việc */}
-                  {subGroup.isFirst && (
-                    <td
-                      rowSpan={subGroup.rowSpan}
-                      className="px-1 py-0.5 border border-black text-center font-medium text-red-600 bg-white align-middle"
-                    >
-                      {row.tongGio !== null && row.tongGio > 0
-                        ? row.tongGio.toFixed(row.tongGio % 1 === 0 ? 0 : 2).replace('.', ',')
-                        : '-'}
-                    </td>
-                  )}
-
-                  {/* Xác nhận của các đơn vị */}
-                  <td className="px-1 py-0 border border-black text-center text-[10px] bg-white">
-                    {isEditable ? (
-                      <input
-                        type="text"
-                        value={row.xacNhan}
-                        onChange={(e) => handleCellChange(index, 'xacNhan', e.target.value)}
-                        className="w-full bg-transparent border-none outline-none text-[10.5px] text-center text-black"
-                        placeholder=""
-                      />
-                    ) : (
-                      <span>{row.xacNhan || ''}</span>
-                    )}
-                  </td>
                 </tr>
               );
             })}
 
             {/* FOOTER ROW: TỔNG SỐ GIỜ CÔNG TÁC KHÁC */}
             <tr className="bg-white font-bold h-[28px]">
-              <td colSpan={Boolean(onToggleSelectRow) ? 10 : 9} className="px-2 py-1 text-center font-bold text-blue-700 border border-black text-[12px]">
+              <td colSpan={Boolean(onToggleSelectRow) ? 9 : 8} className="px-2 py-1 text-center font-bold text-blue-700 border border-black text-[12px]">
                 Tổng số giờ công tác khác (B)
               </td>
               <td className="px-1 py-1 text-center font-bold text-red-600 border border-black text-[12px]">

@@ -134,6 +134,9 @@ export interface TeachingRecord {
   dieuKien?: string;        // Điều kiện (Tiêu chuẩn quy cách: Phòng thi >= 30 SV, Chuẩn đề kèm ma trận & đáp án...)
   quyDoiSoGio?: number;     // Quy đổi số giờ (định mức giờ quy đổi cho 1 đơn vị)
   soLuong?: number;         // Số lượng (số ca, số bài, số đề)
+  dienGiai1?: string;       // Diễn giải 1
+  dienGiai2?: string;       // Diễn giải 2
+  dienGiai3?: string;       // Diễn giải 3
   ghiChuThongTin?: string;  // Ghi chú thông tin (phòng thi, môn thi, hình thức...)
   tongSoGioTheoCV?: number; // Tổng số giờ theo công việc (= Quy đổi số giờ * Số lượng)
 
@@ -155,6 +158,13 @@ export interface TeachingRecord {
   // 7. Fields for Other / Quality Assurance (Công tác kiêm nhiệm & ĐBCL)
   nhiemVuKiemNhiem?: string;
   soNhiemVuKiemNhiem?: number;
+
+  // 8. Import metadata
+  importerEmail?: string;
+  importerName?: string;
+  importFileName?: string;
+  importTime?: string;
+  approvalStatus?: 'CHO_DUYET' | 'DA_DUYET' | 'TU_CHOI';
 }
 
 export interface PaymentRuleConfig {

@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Search } from 'lucide-react';
 import { TeachingRecord, LecturerPaymentSummary } from '../types';
 import * as XLSX from 'xlsx';
+import { saveWorkbookToFile } from '../utils/excelTemplateGenerator';
 
 interface FinanceDisbursementPageProps {
   records: TeachingRecord[];
@@ -267,7 +268,7 @@ export const FinanceDisbursementPage: React.FC<FinanceDisbursementPageProps> = (
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(rows);
     XLSX.utils.book_append_sheet(wb, ws, 'Lenh_Chi_Ngan_Hang');
-    XLSX.writeFile(wb, `Lenh_Chi_Chuyen_Khoan_TDU_HK2.xlsx`);
+    saveWorkbookToFile(wb, `Lenh_Chi_Chuyen_Khoan_TDU_HK2.xlsx`);
   };
 
   const filterTabs = [

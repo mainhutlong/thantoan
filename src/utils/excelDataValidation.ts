@@ -21,6 +21,23 @@ export interface SheetConditionalFormat {
   priority?: number;
 }
 
+export interface SheetEditableRange {
+  sheetIndex: number; // 1-based sheet index
+  startRow: number;   // 1-based Excel row (e.g. 10)
+  endRow: number;     // 1-based Excel row (e.g. 109)
+  colIndices: number[]; // 0-based column indices allowed to edit when sheet protection is active
+}
+
+const decodeCellCoord = (cellRef: string): { col: number; row: number } | null => {
+  const m = /^([A-Z]+)(\d+)$/.exec(cellRef);
+  if (!m) return null;
+  let col = 0;
+  for (let i = 0; i < m[1].length; i++) {
+    col = col * 26 + (m[1].charCodeAt(i) - 64);
+  }
+  return { col: col - 1, row: parseInt(m[2], 10) };
+};
+
 const escapeXmlAttr = (val: string): string =>
   String(val || '')
     .replace(/&/g, '&amp;')
@@ -35,14 +52,15 @@ const escapeXmlText = (val: string): string =>
     .replace(/>/g, '&gt;');
 
 /**
- * Chèn trực tiếp thẻ OOXML <dataValidations> vào worksheet XML (sau mergeCells / sheetData,
- * trước hyperlinks / pageMargins / ignoredErrors / </worksheet>) và bật fullCalcOnLoad
- * để Excel mở file là tự động tính toàn bộ VLOOKUP / IFERROR.
+ * Chèn trực tiếp thẻ OOXML <sheetProtection>, <conditionalFormatting>, <dataValidations>
+ * vào worksheet XML, mở khóa (locked="0") cho các ô nhập liệu trong editableRanges để
+ * người dùng vẫn nhập liệu được nhưng không thể xóa bất kỳ hàng nào, và bật fullCalcOnLoad.
  */
 export const injectDataValidationsIntoXlsx = (
   rawXlsxBytes: Uint8Array,
   validations: SheetDataValidation[],
-  conditionalFormats: SheetConditionalFormat[] = []
+  conditionalFormats: SheetConditionalFormat[] = [],
+  editableRanges: SheetEditableRange[] = []
 ): Uint8Array => {
   const files = unzipSync(rawXlsxBytes);
 
@@ -58,12 +76,11 @@ export const injectDataValidationsIntoXlsx = (
     files[workbookXmlPath] = strToU8(wbXml);
   }
 
-  // Nếu có Conditional Formatting, bổ sung 2 style DXF vào xl/styles.xml:
-  // dxfId="0": nền xám khóa (#CBD5E1), chữ xám (#64748B)
-  // dxfId="1": nền vàng mở nhập (#FFFF99), chữ đen đậm (#000000)
+  // Đọc xl/styles.xml để hỗ trợ DXF (Conditional Formatting) và nhân bản XF mở khóa (locked="0")
   const cfStyleBaseId = { locked_gray: 0, active_yellow: 1 };
-  if (conditionalFormats.length > 0 && files['xl/styles.xml']) {
-    let stylesXml = strFromU8(files['xl/styles.xml']);
+  let stylesXml = files['xl/styles.xml'] ? strFromU8(files['xl/styles.xml']) : '';
+
+  if (conditionalFormats.length > 0 && stylesXml) {
     const dxfLocked =
       '<dxf><font><color rgb="FF64748B"/></font><fill><patternFill patternType="solid"><fgColor rgb="FFCBD5E1"/><bgColor rgb="FFCBD5E1"/></patternFill></fill></dxf>';
     const dxfYellow =
@@ -80,10 +97,51 @@ export const injectDataValidationsIntoXlsx = (
         `<dxfs count="2">${dxfLocked}${dxfYellow}</dxfs>${insertDxfsBefore}`
       );
     }
-    files['xl/styles.xml'] = strToU8(stylesXml);
   }
 
-  // Nhóm validations và conditionalFormats theo sheetIndex (1-based)
+  // Phân tích <cellXfs> để tạo bản sao style locked="0" cho các ô được phép nhập liệu
+  const xfList: string[] = [];
+  const unlockedXfMap = new Map<number, number>();
+  let cellXfsOpenTag = '';
+  let hasCellXfs = false;
+  if (editableRanges.length > 0 && stylesXml) {
+    const cellXfsMatch = /(<cellXfs\b[^>]*>)([\s\S]*?)<\/cellXfs>/.exec(stylesXml);
+    if (cellXfsMatch) {
+      hasCellXfs = true;
+      cellXfsOpenTag = cellXfsMatch[1];
+      const xfRegex = /<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g;
+      let m: RegExpExecArray | null;
+      while ((m = xfRegex.exec(cellXfsMatch[2])) !== null) {
+        xfList.push(m[0]);
+      }
+    }
+  }
+
+  const getUnlockedXfIdx = (oldIdx: number): number => {
+    if (!hasCellXfs || xfList.length === 0) return oldIdx;
+    const cached = unlockedXfMap.get(oldIdx);
+    if (cached !== undefined) return cached;
+    const baseXf = xfList[oldIdx] || xfList[0];
+    let newXf = baseXf;
+    if (!/\bapplyProtection=/.test(newXf)) {
+      newXf = newXf.replace(/^<xf\b/, '<xf applyProtection="1"');
+    } else {
+      newXf = newXf.replace(/\bapplyProtection="[^"]*"/, 'applyProtection="1"');
+    }
+    if (newXf.endsWith('/>')) {
+      newXf = newXf.slice(0, -2) + '><protection locked="0"/></xf>';
+    } else if (!/<protection\b/.test(newXf)) {
+      newXf = newXf.replace(/<\/xf>$/, '<protection locked="0"/></xf>');
+    } else {
+      newXf = newXf.replace(/<protection\b[^>]*\/>/, '<protection locked="0"/>');
+    }
+    const newIdx = xfList.length;
+    xfList.push(newXf);
+    unlockedXfMap.set(oldIdx, newIdx);
+    return newIdx;
+  };
+
+  // Nhóm validations, conditionalFormats, editableRanges theo sheetIndex (1-based)
   const bySheet = new Map<number, SheetDataValidation[]>();
   validations.forEach((v) => {
     if (!v.sqref || !v.formula1) return;
@@ -100,9 +158,27 @@ export const injectDataValidationsIntoXlsx = (
     cfBySheet.set(cf.sheetIndex, list);
   });
 
+  const editBySheet = new Map<number, Array<{ startRow: number; endRow: number; colSet: Set<number> }>>();
+  editableRanges.forEach((er) => {
+    if (!er.colIndices || er.colIndices.length === 0) return;
+    const list = editBySheet.get(er.sheetIndex) || [];
+    list.push({ startRow: er.startRow, endRow: er.endRow, colSet: new Set(er.colIndices) });
+    editBySheet.set(er.sheetIndex, list);
+  });
+
   // Thứ tự thẻ chuẩn theo ECMA-376 worksheet.xsd:
-  // mergeCells -> conditionalFormatting -> dataValidations -> hyperlinks -> ... -> ignoredErrors
-  const anchorTags = [
+  // sheetData -> sheetProtection -> protectedRanges -> ... -> autoFilter -> mergeCells -> conditionalFormatting -> dataValidations -> hyperlinks
+  const protectionAnchorTags = [
+    '<protectedRanges',
+    '<scenarios',
+    '<autoFilter',
+    '<sortState',
+    '<dataConsolidate',
+    '<customSheetViews',
+    '<mergeCells',
+    '<phoneticPr',
+    '<conditionalFormatting',
+    '<dataValidations',
     '<hyperlinks',
     '<printOptions',
     '<pageMargins',
@@ -114,81 +190,145 @@ export const injectDataValidationsIntoXlsx = (
     '</worksheet>',
   ];
 
-  const allSheetIndices = new Set<number>([...bySheet.keys(), ...cfBySheet.keys()]);
-  allSheetIndices.forEach((sheetIdx) => {
-    const sheetPath = `xl/worksheets/sheet${sheetIdx}.xml`;
-    const sheetBytes = files[sheetPath];
-    if (!sheetBytes) return;
+  const validationAnchorTags = [
+    '<hyperlinks',
+    '<printOptions',
+    '<pageMargins',
+    '<pageSetup',
+    '<headerFooter',
+    '<rowBreaks',
+    '<colBreaks',
+    '<ignoredErrors',
+    '</worksheet>',
+  ];
 
-    let xml = strFromU8(sheetBytes);
-    // Loại bỏ block cũ nếu có
-    xml = xml.replace(/<conditionalFormatting\b[\s\S]*?<\/conditionalFormatting>/g, '');
-    xml = xml.replace(/<dataValidations\b[\s\S]*?<\/dataValidations>/g, '');
-
-    const cfList = cfBySheet.get(sheetIdx) || [];
-    let cfBlockXml = '';
-    if (cfList.length > 0) {
-      const cfBySqref = new Map<string, SheetConditionalFormat[]>();
-      cfList.forEach((cf) => {
-        const arr = cfBySqref.get(cf.sqref) || [];
-        arr.push(cf);
-        cfBySqref.set(cf.sqref, arr);
-      });
-      let autoPriority = 1;
-      cfBySqref.forEach((rules, sqref) => {
-        const rulesXml = rules
-          .map((rule) => {
-            const p = rule.priority ?? autoPriority++;
-            const dxfId = cfStyleBaseId[rule.style] ?? 0;
-            return `<cfRule type="expression" dxfId="${dxfId}" priority="${p}" stopIfTrue="1"><formula>${escapeXmlText(
-              rule.formula
-            )}</formula></cfRule>`;
-          })
-          .join('');
-        cfBlockXml += `<conditionalFormatting sqref="${escapeXmlAttr(sqref)}">${rulesXml}</conditionalFormatting>`;
-      });
-    }
-
-    const list = bySheet.get(sheetIdx) || [];
-    let dvBlockXml = '';
-    if (list.length > 0) {
-      const dvItemsXml = list
-        .map((dv) => {
-          const dvType = dv.type || 'list';
-          const attrs = [
-            `type="${dvType}"`,
-            `allowBlank="${dv.allowBlank === false ? '0' : '1'}"`,
-            ...(dv.errorStyle ? [`errorStyle="${dv.errorStyle}"`] : []),
-            ...(dv.promptTitle || dv.prompt ? ['showInputMessage="1"'] : []),
-            ...(dv.errorTitle || dv.error ? ['showErrorMessage="1"'] : []),
-            ...(dv.promptTitle ? [`promptTitle="${escapeXmlAttr(dv.promptTitle)}"`] : []),
-            ...(dv.prompt ? [`prompt="${escapeXmlAttr(dv.prompt)}"`] : []),
-            ...(dv.errorTitle ? [`errorTitle="${escapeXmlAttr(dv.errorTitle)}"`] : []),
-            ...(dv.error ? [`error="${escapeXmlAttr(dv.error)}"`] : []),
-            `sqref="${escapeXmlAttr(dv.sqref)}"`,
-          ].join(' ');
-          return `<dataValidation ${attrs}><formula1>${escapeXmlText(dv.formula1)}</formula1></dataValidation>`;
-        })
-        .join('');
-      dvBlockXml = `<dataValidations count="${list.length}">${dvItemsXml}</dataValidations>`;
-    }
-
-    const combinedXml = `${cfBlockXml}${dvBlockXml}`;
-    if (!combinedXml) return;
-
+  const findFirstTagIndex = (xml: string, tags: string[]): number => {
     let insertAt = -1;
-    for (const tag of anchorTags) {
+    for (const tag of tags) {
       const idx = xml.indexOf(tag);
       if (idx !== -1 && (insertAt === -1 || idx < insertAt)) {
         insertAt = idx;
       }
     }
+    return insertAt;
+  };
 
-    if (insertAt !== -1) {
-      xml = xml.slice(0, insertAt) + combinedXml + xml.slice(insertAt);
-      files[sheetPath] = strToU8(xml);
+  // Áp dụng bảo vệ không cho xóa hàng cho TẤT CẢ các sheet trong workbook
+  const sheetFiles = Object.keys(files).filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/.test(p));
+  sheetFiles.forEach((sheetPath) => {
+    const numMatch = /sheet(\d+)\.xml$/.exec(sheetPath);
+    if (!numMatch) return;
+    const sheetIdx = parseInt(numMatch[1], 10);
+    const sheetBytes = files[sheetPath];
+    if (!sheetBytes) return;
+
+    let xml = strFromU8(sheetBytes);
+
+    // 1. Mở khóa các ô nhập liệu được phép chỉnh sửa (nếu có)
+    const sheetEditRanges = editBySheet.get(sheetIdx) || [];
+    if (sheetEditRanges.length > 0 && hasCellXfs) {
+      xml = xml.replace(/<c\b([^>]*?)(\/?>)/g, (full, attrs: string, close: string) => {
+        const rMatch = /\br="([A-Z]+\d+)"/.exec(attrs);
+        if (!rMatch) return full;
+        const coord = decodeCellCoord(rMatch[1]);
+        if (!coord) return full;
+        const isEditable = sheetEditRanges.some(
+          (er) => coord.row >= er.startRow && coord.row <= er.endRow && er.colSet.has(coord.col)
+        );
+        if (!isEditable) return full;
+        const sMatch = /\bs="(\d+)"/.exec(attrs);
+        const oldIdx = sMatch ? parseInt(sMatch[1], 10) : 0;
+        const newIdx = getUnlockedXfIdx(oldIdx);
+        const newAttrs = sMatch
+          ? attrs.replace(/\bs="\d+"/, `s="${newIdx}"`)
+          : `${attrs} s="${newIdx}"`;
+        return `<c${newAttrs}${close}`;
+      });
     }
+
+    // 2. Bật SheetProtection cấm xóa hàng (deleteRows="1"), cấm xóa cột, cấm chèn hàng/cột
+    xml = xml.replace(/<sheetProtection\b[^>]*\/?>/g, '');
+    xml = xml.replace(/<\/sheetProtection>/g, '');
+    const protectionTag =
+      '<sheetProtection sheet="1" objects="1" scenarios="1" formatCells="0" formatColumns="0" formatRows="0" insertColumns="1" insertRows="1" deleteColumns="1" deleteRows="1" sort="0" autoFilter="0"/>';
+    const protInsertAt = findFirstTagIndex(xml, protectionAnchorTags);
+    if (protInsertAt !== -1) {
+      xml = xml.slice(0, protInsertAt) + protectionTag + xml.slice(protInsertAt);
+    }
+
+    // 3. Conditional Formatting & Data Validations (nếu có)
+    const cfList = cfBySheet.get(sheetIdx) || [];
+    const dvList = bySheet.get(sheetIdx) || [];
+    if (cfList.length > 0 || dvList.length > 0) {
+      xml = xml.replace(/<conditionalFormatting\b[\s\S]*?<\/conditionalFormatting>/g, '');
+      xml = xml.replace(/<dataValidations\b[\s\S]*?<\/dataValidations>/g, '');
+
+      let cfBlockXml = '';
+      if (cfList.length > 0) {
+        const cfBySqref = new Map<string, SheetConditionalFormat[]>();
+        cfList.forEach((cf) => {
+          const arr = cfBySqref.get(cf.sqref) || [];
+          arr.push(cf);
+          cfBySqref.set(cf.sqref, arr);
+        });
+        let autoPriority = 1;
+        cfBySqref.forEach((rules, sqref) => {
+          const rulesXml = rules
+            .map((rule) => {
+              const p = rule.priority ?? autoPriority++;
+              const dxfId = cfStyleBaseId[rule.style] ?? 0;
+              return `<cfRule type="expression" dxfId="${dxfId}" priority="${p}" stopIfTrue="1"><formula>${escapeXmlText(
+                rule.formula
+              )}</formula></cfRule>`;
+            })
+            .join('');
+          cfBlockXml += `<conditionalFormatting sqref="${escapeXmlAttr(sqref)}">${rulesXml}</conditionalFormatting>`;
+        });
+      }
+
+      let dvBlockXml = '';
+      if (dvList.length > 0) {
+        const dvItemsXml = dvList
+          .map((dv) => {
+            const dvType = dv.type || 'list';
+            const attrs = [
+              `type="${dvType}"`,
+              `allowBlank="${dv.allowBlank === false ? '0' : '1'}"`,
+              ...(dv.errorStyle ? [`errorStyle="${dv.errorStyle}"`] : []),
+              ...(dv.promptTitle || dv.prompt ? ['showInputMessage="1"'] : []),
+              ...(dv.errorTitle || dv.error ? ['showErrorMessage="1"'] : []),
+              ...(dv.promptTitle ? [`promptTitle="${escapeXmlAttr(dv.promptTitle)}"`] : []),
+              ...(dv.prompt ? [`prompt="${escapeXmlAttr(dv.prompt)}"`] : []),
+              ...(dv.errorTitle ? [`errorTitle="${escapeXmlAttr(dv.errorTitle)}"`] : []),
+              ...(dv.error ? [`error="${escapeXmlAttr(dv.error)}"`] : []),
+              `sqref="${escapeXmlAttr(dv.sqref)}"`,
+            ].join(' ');
+            return `<dataValidation ${attrs}><formula1>${escapeXmlText(dv.formula1)}</formula1></dataValidation>`;
+          })
+          .join('');
+        dvBlockXml = `<dataValidations count="${dvList.length}">${dvItemsXml}</dataValidations>`;
+      }
+
+      const combinedXml = `${cfBlockXml}${dvBlockXml}`;
+      const dvInsertAt = findFirstTagIndex(xml, validationAnchorTags);
+      if (dvInsertAt !== -1) {
+        xml = xml.slice(0, dvInsertAt) + combinedXml + xml.slice(dvInsertAt);
+      }
+    }
+
+    files[sheetPath] = strToU8(xml);
   });
+
+  if (unlockedXfMap.size > 0 && hasCellXfs && stylesXml) {
+    const updatedOpenTag = cellXfsOpenTag.replace(/\bcount="\d+"/, `count="${xfList.length}"`);
+    stylesXml = stylesXml.replace(
+      /<cellXfs\b[^>]*>[\s\S]*?<\/cellXfs>/,
+      `${updatedOpenTag}${xfList.join('')}</cellXfs>`
+    );
+  }
+  if (stylesXml && files['xl/styles.xml']) {
+    files['xl/styles.xml'] = strToU8(stylesXml);
+  }
 
   return zipSync(files, { level: 6 });
 };

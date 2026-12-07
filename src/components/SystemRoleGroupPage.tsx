@@ -1114,11 +1114,11 @@ export const SystemRoleGroupPage: React.FC = () => {
   // 5. Tải file mẫu Import vai trò chuẩn hóa
   const handleDownloadRoleTemplate = () => {
     const columns: TemplateColumn[] = [
-      { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Tên vai trò (*)', key: 'ten_vai_tro', width: 28, isYellow: true, align: 'left' },
-      { header: 'Mã vai trò (*)', key: 'ma_vai_tro', width: 22, isYellow: true, align: 'center' },
-      { header: 'Mô tả vai trò', key: 'mo_ta', width: 45, align: 'left' },
-      { header: 'Màu sắc (Mã Hex)', key: 'mau_sac', width: 18, align: 'center' },
+      { header: 'STT', key: 'stt', width: 6, align: 'center', editable: true },
+      { header: 'Tên vai trò (*)', key: 'ten_vai_tro', width: 28, isYellow: true, align: 'left', editable: true },
+      { header: 'Mã vai trò (*)', key: 'ma_vai_tro', width: 22, isYellow: true, align: 'center', editable: true },
+      { header: 'Mô tả vai trò', key: 'mo_ta', width: 45, align: 'left', editable: true },
+      { header: 'Màu sắc (Mã Hex)', key: 'mau_sac', width: 18, align: 'center', editable: true },
     ];
 
     const sampleRows = [

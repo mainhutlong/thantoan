@@ -85,6 +85,7 @@ interface DataTableProps {
   onRequestFeedback?: (record: TeachingRecord) => void;
   periodStatus: PeriodStatus;
   currentRole: UserRole;
+  readOnly?: boolean;
   isAddingInline?: boolean;
   onCancelAddInline?: () => void;
   onSaveInlineRecord?: (record: TeachingRecord) => void;
@@ -105,6 +106,7 @@ export const DataTable: React.FC<DataTableProps> = ({
   onViewTeachingSchedule,
   onViewResearchSchedule,
   periodStatus,
+  readOnly = false,
   isAddingInline = false,
   onCancelAddInline,
   onSaveInlineRecord,
@@ -1187,7 +1189,7 @@ export const DataTable: React.FC<DataTableProps> = ({
           {/* Table Body: Mỗi giảng viên 1 dòng duy nhất */}
           <tbody className="text-[12px] font-sans font-normal text-slate-600">
             {/* INLINE NEW ROW DRAFT */}
-            {isAddingInline && (
+            {!readOnly && isAddingInline && (
               <tr
                 onKeyDown={handleDraftKeyDown}
                 className="bg-white border-b border-slate-300 h-[40px] transition-colors shadow-2xs"
@@ -1555,7 +1557,7 @@ export const DataTable: React.FC<DataTableProps> = ({
             )}
 
             {/* Dữ liệu Giảng viên: Mỗi người đúng 1 dòng dữ liệu */}
-            {sortedLecturers.length === 0 && !isAddingInline ? (
+            {sortedLecturers.length === 0 && (readOnly || !isAddingInline) ? (
               <tr>
                 <td
                   colSpan={isResearch ? 6 : (isThesis || isAdmission || isOther || isAdvisor) ? 7 : 10}
@@ -1565,15 +1567,17 @@ export const DataTable: React.FC<DataTableProps> = ({
                     <span className="text-[13px] font-normal text-slate-600">
                       Chưa có dữ liệu kê khai trong đợt này
                     </span>
-                    <span className="text-[11.5px] text-slate-400 font-normal">
-                      Bấm &quot;+ Thêm mới&quot; hoặc &quot;Nạp dữ liệu mẫu&quot; để hiển thị danh sách.
-                    </span>
+                    {!readOnly && (
+                      <span className="text-[11.5px] text-slate-400 font-normal">
+                        Bấm &quot;+ Thêm mới&quot; hoặc &quot;Nạp dữ liệu mẫu&quot; để hiển thị danh sách.
+                      </span>
+                    )}
                   </div>
                 </td>
               </tr>
             ) : (
               sortedLecturers.map((lecturer, index) => {
-                const isSelected = lecturer.records.some((r) => selectedIds.includes(r.id));
+                const isSelected = !readOnly && lecturer.records.some((r) => selectedIds.includes(r.id));
                 const isPeriodLocked = periodStatus === 'locked';
 
                 return (
@@ -1819,18 +1823,20 @@ export const DataTable: React.FC<DataTableProps> = ({
                         </button>
 
                         {/* 2. Xóa */}
-                        <button
-                          onClick={() => onDeleteRecord(lecturer.primaryRecord.id)}
-                          disabled={isPeriodLocked}
-                          title={isPeriodLocked ? 'Kỳ thanh toán đã khóa' : 'Xóa bản ghi này'}
-                          className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all ${
-                            isPeriodLocked
-                              ? 'bg-slate-50 text-slate-300 border border-slate-100 cursor-not-allowed'
-                              : 'bg-rose-50 hover:bg-rose-100/90 text-rose-700 border border-rose-200/70 cursor-pointer shadow-2xs hover:shadow-xs'
-                          }`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {!readOnly && (
+                          <button
+                            onClick={() => onDeleteRecord(lecturer.primaryRecord.id)}
+                            disabled={isPeriodLocked}
+                            title={isPeriodLocked ? 'Kỳ thanh toán đã khóa' : 'Xóa bản ghi này'}
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all ${
+                              isPeriodLocked
+                                ? 'bg-slate-50 text-slate-300 border border-slate-100 cursor-not-allowed'
+                                : 'bg-rose-50 hover:bg-rose-100/90 text-rose-700 border border-rose-200/70 cursor-pointer shadow-2xs hover:shadow-xs'
+                            }`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

@@ -304,8 +304,8 @@ export default function App() {
   // NCKH Sub-Tabs ('all' | 'bai_bao' | 'seminar' | 'de_tai')
   const [nckhTab, setNckhTab] = useState<'all' | 'bai_bao' | 'seminar' | 'de_tai'>('all');
 
-  // Công tác khác Sub-Tabs: 'tong_quan' (Tổng quan theo Mã CV) | 'mau_import' (Danh sách mẫu import)
-  const [otherDutiesTab, setOtherDutiesTab] = useState<'tong_quan' | 'mau_import'>(() => initialUserScope.defaultOtherDutiesTab);
+  // Công tác khác Sub-Tabs: 'tong_quan' (Tổng quan theo Mã CV) | 'mau_import' (Danh sách mẫu import) | 'xem_chi_tiet' (List tổng quan -> bảng 34 mục)
+  const [otherDutiesTab, setOtherDutiesTab] = useState<'tong_quan' | 'mau_import' | 'xem_chi_tiet'>(() => initialUserScope.defaultOtherDutiesTab);
   const [importTargetDepartment, setImportTargetDepartment] = useState<DepartmentUnit | null>(null);
   const [importTargetDuty, setImportTargetDuty] = useState<JobDutyItem | null>(null);
 
@@ -378,11 +378,14 @@ export default function App() {
             loaiHoatDong: row.dm_nhom_hien_thi || noiDung,
             tenHocPhan: noiDung,
             maLopHocPhan: `CTK_${row.ma_cong_viec || 'KHAC'}_${row.id}`,
-            soLuong: Number(row.so_luong) || 1,
+            soLuong: Number(row.so_luong ?? 0) || 0,
             soTinChi: Number(row.so_tin_chi) || 0,
             donViTinh: row.don_vi_tinh || 'Lần',
             quyDoiSoGio: Number(row.dm_he_so_gio) || 1,
-            soNgayCongTac: Number(row.so_luong) || 1,
+            soNgayCongTac: Number(row.so_luong ?? 0) || 0,
+            dienGiai1: row.dien_giai_1 || undefined,
+            dienGiai2: row.dien_giai_2 || undefined,
+            dienGiai3: row.dien_giai_3 || undefined,
             lopCVHT: row.lop_cvht || undefined,
             xepLoaiCVHT: row.xep_loai_cvht || undefined,
             soSinhVien: Number(row.so_sinh_vien) || 0,
@@ -399,6 +402,11 @@ export default function App() {
             hocKy: row.dot_hoc_ky || undefined,
             namHoc: row.dot_nam_hoc || undefined,
             ghiChuThongTin: row.ghi_chu || undefined,
+            importerEmail: row.importer_email || undefined,
+            importerName: row.importer_name || undefined,
+            importFileName: row.import_file_name || undefined,
+            importTime: row.import_time || undefined,
+            approvalStatus: row.trang_thai_duyet || 'CHO_DUYET',
           };
         });
 
@@ -1081,6 +1089,7 @@ export default function App() {
             file_name: 'Nhap_Thu_Cong_Cong_Tac_Khac',
             dot_name: currentPeriodName,
             importer_email: currentAccount?.email,
+            importer_ma_gv: currentAccount?.maGV,
           }),
         });
         const json = await res.json();
@@ -1393,6 +1402,7 @@ export default function App() {
             dot_id: records.find((r) => r.dotId)?.dotId,
             dot_name: currentPeriodName,
             importer_email: currentAccount?.email,
+            importer_ma_gv: currentAccount?.maGV,
           }),
         });
         const json = await res.json().catch(() => ({}));
@@ -1802,8 +1812,15 @@ export default function App() {
                 <OtherDutiesScheduleReport
                   maGV={selectedOtherDutiesScheduleMaGV}
                   records={teachingList}
+                  allLecturers={lecturerGroups.map((lg) => ({
+                    maGV: lg.maGV,
+                    hoTen: lg.hoTen,
+                    khoa: lg.primaryRecord?.khoaBoMon || '',
+                  }))}
+                  onSelectLecturer={(ma) => setSelectedOtherDutiesScheduleMaGV(ma)}
                   academicYear={filters.academicYear}
                   onClose={() => setSelectedOtherDutiesScheduleMaGV(null)}
+                  readOnly={selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'xem_chi_tiet'}
                 />
               </div>
             </div>
@@ -1838,7 +1855,7 @@ export default function App() {
                 />
               </div>
             </div>
-          ) : selectedDepartment === 'cong_tac_khac' ? (
+          ) : selectedDepartment === 'cong_tac_khac' && otherDutiesTab !== 'xem_chi_tiet' ? (
             <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-white">
               {inlineNotice && (
                 <div className="mx-3 mt-2 mb-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-300 text-[#005325] text-[12px] flex items-center justify-between animate-fadeIn shrink-0">
@@ -1861,8 +1878,14 @@ export default function App() {
                 onChangeMode={setOtherDutiesTab}
                 records={filteredTeaching}
                 scope={resolveEffectiveUserScope(currentAccount, currentRole)}
+                currentAccount={currentAccount}
+                periodStatus={periodStatus}
                 currentPeriodName={currentPeriodName}
                 resolvedTemplateFaculty={resolvedTemplateFaculty}
+                onRefreshOtherDuties={fetchOtherDutiesFromDb}
+                onLocalDeleteRecordIds={(ids) =>
+                  setTeachingList((prev) => prev.filter((r) => !ids.includes(r.id)))
+                }
                 onOpenImportForDuty={(duty) => {
                   const code = String(duty.maCV || '').trim().toUpperCase();
                   const dept: DepartmentUnit =
@@ -1987,6 +2010,8 @@ export default function App() {
                         setSelectedAdvisorScheduleMaGV(record.maGV);
                       } else if (selectedDepartment === 'tuyen_sinh') {
                         setSelectedAdmissionScheduleMaGV(record.maGV);
+                      } else if (selectedDepartment === 'cong_tac_khac') {
+                        setSelectedOtherDutiesScheduleMaGV(record.maGV);
                       } else {
                         setSelectedScheduleMaGV(record.maGV);
                       }
@@ -2000,6 +2025,7 @@ export default function App() {
                   }}
                   periodStatus={periodStatus}
                   currentRole={currentRole}
+                  readOnly={selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'xem_chi_tiet'}
                   isAddingInline={isAddingInline}
                   onCancelAddInline={() => setIsAddingInline(false)}
                   onSaveInlineRecord={(newRec) => {

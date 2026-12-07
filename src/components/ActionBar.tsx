@@ -35,7 +35,7 @@ interface ActionBarProps {
   onClearData: () => void;
   selectedDepartment: DepartmentUnit;
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
-  otherDutiesTab?: 'tong_quan' | 'mau_import';
+  otherDutiesTab?: 'tong_quan' | 'mau_import' | 'xem_chi_tiet';
   templateFacultyLabel?: string;
 }
 
@@ -123,9 +123,16 @@ export const ActionBar: React.FC<ActionBarProps> = ({
             templateName: 'Công tác khác',
           };
         }
+        if (otherDutiesTab === 'xem_chi_tiet') {
+          return {
+            title: 'Tổng quan Công tác khác theo từng giảng viên — Bấm Xem chi tiết bảng kê (34 mục)',
+            badge: 'Tổng quan Công tác khác',
+            templateName: 'Công tác khác',
+          };
+        }
         return {
-          title: 'Tổng quan Công tác khác theo từng Mã công việc',
-          badge: 'Tổng quan Công tác khác',
+          title: 'Thống kê tiến độ hoàn thiện Công tác khác theo từng Mã công việc',
+          badge: 'Thống kê Công tác khác',
           templateName: 'Công tác khác',
         };
       default:
@@ -140,13 +147,15 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   const deptInfo = getDepartmentInfo();
   const templateFileName = getDepartmentTemplateFileName(selectedDepartment, nckhTab);
   const isOtherGeneralView = selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'tong_quan';
+  const isOtherDetailReadOnly = selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'xem_chi_tiet';
+  const hideMutationActions = isOtherGeneralView || isOtherDetailReadOnly;
 
   return (
     <div className="bg-white border-b border-[#e2e8f0] px-3 py-1.5 select-none sticky top-0 z-20 shadow-2xs">
       <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
         {/* Buttons Toolbar: Single-line compact layout */}
         <div className="flex items-center flex-nowrap gap-1.5 text-[11.5px] font-medium shrink-0">
-          {!isOtherGeneralView && (
+          {!hideMutationActions && (
             <>
               {/* Button 1: Thêm mới (TDU Green Primary) */}
               <button
@@ -208,14 +217,16 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           </button>
 
           {/* Button 6: Lập biên bản nghiệm thu */}
-          <button
-            onClick={onPackageAndGenerateMinutes}
-            className="h-[30px] px-2.5 bg-teal-50 hover:bg-teal-100/80 text-teal-800 border border-teal-200 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
-            title="Đóng gói dữ liệu kỳ thanh toán, lập biên bản nghiệm thu và trình ký duyệt"
-          >
-            <CheckSquare className="w-3.5 h-3.5 text-teal-700" />
-            <span>Lập biên bản</span>
-          </button>
+          {!isOtherDetailReadOnly && (
+            <button
+              onClick={onPackageAndGenerateMinutes}
+              className="h-[30px] px-2.5 bg-teal-50 hover:bg-teal-100/80 text-teal-800 border border-teal-200 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+              title="Đóng gói dữ liệu kỳ thanh toán, lập biên bản nghiệm thu và trình ký duyệt"
+            >
+              <CheckSquare className="w-3.5 h-3.5 text-teal-700" />
+              <span>Lập biên bản</span>
+            </button>
+          )}
         </div>
 
         {/* Right side info & pagination in the same row */}
@@ -264,23 +275,25 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           </div>
 
           {/* Quick toggle sample data button */}
-          {totalRecords === 0 ? (
-            <button
-              onClick={onLoadSampleData}
-              className="text-[11px] text-blue-700 hover:underline font-medium flex items-center gap-1 cursor-pointer bg-blue-50 px-2 h-[28px] rounded-lg border border-blue-200 whitespace-nowrap"
-              title="Nạp dữ liệu giảng viên TDU mẫu để đối soát"
-            >
-              <Database className="w-3 h-3 text-blue-700" />
-              Nạp mẫu
-            </button>
-          ) : (
-            <button
-              onClick={onClearData}
-              className="text-[11px] text-slate-500 hover:text-red-600 flex items-center gap-0.5 cursor-pointer font-medium p-1 rounded hover:bg-slate-100"
-              title="Làm trống bảng dữ liệu"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
+          {!hideMutationActions && (
+            totalRecords === 0 ? (
+              <button
+                onClick={onLoadSampleData}
+                className="text-[11px] text-blue-700 hover:underline font-medium flex items-center gap-1 cursor-pointer bg-blue-50 px-2 h-[28px] rounded-lg border border-blue-200 whitespace-nowrap"
+                title="Nạp dữ liệu giảng viên TDU mẫu để đối soát"
+              >
+                <Database className="w-3 h-3 text-blue-700" />
+                Nạp mẫu
+              </button>
+            ) : (
+              <button
+                onClick={onClearData}
+                className="text-[11px] text-slate-500 hover:text-red-600 flex items-center gap-0.5 cursor-pointer font-medium p-1 rounded hover:bg-slate-100"
+                title="Làm trống bảng dữ liệu"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )
           )}
         </div>
       </div>

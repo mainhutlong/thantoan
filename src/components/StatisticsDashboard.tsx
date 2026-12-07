@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import * as XLSX from 'xlsx';
+import { saveWorkbookToFile } from '../utils/excelTemplateGenerator';
 import {
   Download,
   Printer,
@@ -281,7 +282,7 @@ export const StatisticsDashboard: React.FC<StatisticsDashboardProps> = ({
     const ws2 = XLSX.utils.json_to_sheet(actRows);
     XLSX.utils.book_append_sheet(wb, ws2, 'Co_Cau_Hoat_Dong');
 
-    XLSX.writeFile(wb, 'Bao_Cao_Thong_Ke_Gio_Giang_TDU_2026_2027.xlsx');
+    saveWorkbookToFile(wb, 'Bao_Cao_Thong_Ke_Gio_Giang_TDU_2026_2027.xlsx');
   };
 
   return (

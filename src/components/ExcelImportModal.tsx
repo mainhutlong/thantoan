@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { TeachingRecord, AppMode, PaymentRuleConfig, DepartmentUnit } from '../types';
-import { downloadDepartmentExcelTemplateLive, downloadJobDutyExcelTemplateLive, stripAcademicTitle } from '../utils/excelTemplateGenerator';
+import { downloadDepartmentExcelTemplateLive, downloadJobDutyExcelTemplateLive, saveWorkbookToFile, stripAcademicTitle } from '../utils/excelTemplateGenerator';
 import {
   INITIAL_JOB_DUTIES,
   JobDutyItem,
@@ -948,7 +948,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         const ws = XLSX.utils.json_to_sheet(errorRows);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Danh_Sach_Dong_Sai');
-        XLSX.writeFile(wb, `Danh_Sach_Dong_Sai_${mappedDepartmentUnit}_${Date.now()}.xlsx`);
+        saveWorkbookToFile(wb, `Danh_Sach_Dong_Sai_${mappedDepartmentUnit}_${Date.now()}.xlsx`);
       } catch (err) {
         console.error('Lỗi khi xuất danh sách dòng sai:', err);
       }
@@ -975,7 +975,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       XLSX.utils.book_append_sheet(wb, ws, 'Danh_Sach_Loi_Don_Vi');
 
       const fileName = `Bao_Cao_Loi_Import_${normalizeStr(currentSelectedUnit.name)}_${Date.now()}.xlsx`;
-      XLSX.writeFile(wb, fileName);
+      saveWorkbookToFile(wb, fileName);
     } catch (err) {
       console.error('Lỗi khi xuất danh sách lỗi:', err);
     }
@@ -1091,7 +1091,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       ['sogioquydoi', 'gioquydoi', 'sotietquydoi', 'tietquydoi', 'sogioqcnckh', 'soqc', 'sotietqcquydoi', 'sogio', 'sotiet'],
       mappedDepartmentUnit === 'nckh' ? 6 : -1
     );
-    const colGhiChu = getCol(['ghichu', 'ghichuvaitro', 'vaitro', 'note', 'chuthich'], mappedDepartmentUnit === 'nckh' ? 7 : -1);
+    const colDienGiai1 = getCol(['diengiai1', 'diengia1'], -1);
+    const colDienGiai2 = getCol(['diengiai2', 'diengia2'], -1);
+    const colDienGiai3 = getCol(['diengiai3', 'diengia3'], -1);
+    const colGhiChu = getCol(['ghichu', 'ghichuvaitro', 'vaitro', 'note', 'chuthich'], mappedDepartmentUnit === 'nckh' ? 10 : -1);
     const colMucDoHoanThanh = getCol(['mucdohoanthanh', 'hoanthanh', 'mucdo'], -1);
     const colMaCV = getCol(['macv', 'macongviec', 'manhiemvu', 'macongtac'], -1);
     const colSoLuong = getCol(['soluong', 'soluongsv', 'sosinhvienlop', 'sosinhvien', 'siso', 'sosv', 'songay', 'soluot', 'sobai', 'sode', 'sl'], -1);
@@ -1153,8 +1156,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           : '');
       const rawSoLuong =
         colSoLuong !== -1 && vals[colSoLuong] !== undefined && vals[colSoLuong] !== ''
-          ? Number(vals[colSoLuong])
-          : undefined;
+          ? Number(vals[colSoLuong]) || 0
+          : 0;
       const rawDieuKien = colDieuKien !== -1 && vals[colDieuKien] ? String(vals[colDieuKien]).trim() : '';
       const rawCanCu = colCanCu !== -1 && vals[colCanCu] ? String(vals[colCanCu]).trim() : '';
 
@@ -1209,10 +1212,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           ? parsedTinChi
           : 0;
       const soSinhVien =
-        Number(colSinhVien !== -1 ? vals[colSinhVien] : colSoLuong !== -1 ? vals[colSoLuong] : 0) ||
-        (mappedDepartmentUnit === 'dao_tao' ? 60 : 0);
-      const soNhom = Number(colNhom !== -1 ? vals[colNhom] : 0) || 1;
-      const soGioMonHoc = Number(colGioMH !== -1 ? vals[colGioMH] : 0) || 45;
+        Number(colSinhVien !== -1 ? vals[colSinhVien] : colSoLuong !== -1 ? vals[colSoLuong] : 0) || 0;
+      const soNhom = Number(colNhom !== -1 ? vals[colNhom] : 0) || 0;
+      const soGioMonHoc = Number(colGioMH !== -1 ? vals[colGioMH] : 0) || 0;
 
       let lt = Number(colLT !== -1 ? vals[colLT] : 0) || 0;
       let th = Number(colTH !== -1 ? vals[colTH] : 0) || 0;
@@ -1232,7 +1234,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             dutyHours =
               calculateAdvisorHours(rawXepLoai, advisorSiSo, !isNaN(rawSoHK) && rawSoHK > 0 ? rawSoHK : 1).tongGio || 0;
           } else if (dutyCatalogItem) {
-            dutyHours = calculateDutyHours(rawMaCV, rawSoLuong || 1, sharedJobDuties, soTinChi || 1);
+            dutyHours = calculateDutyHours(rawMaCV, rawSoLuong || 0, sharedJobDuties, soTinChi || 1);
           }
         }
         if (dutyHours > 0) thucGiang = dutyHours;
@@ -1250,7 +1252,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         const tsHours = explicitHours || (rawNgay > 0 ? Number((rawNgay * cttsRate).toFixed(2)) : 0);
         if (tsHours > 0) thucGiang = tsHours;
       } else if (dutyCatalogItem && thucGiang === 0) {
-        const dutyHours = calculateDutyHours(rawMaCV, rawSoLuong || 1, sharedJobDuties, soTinChi || 1);
+        const dutyHours = calculateDutyHours(rawMaCV, rawSoLuong || 0, sharedJobDuties, soTinChi || 1);
         if (dutyHours > 0) thucGiang = dutyHours;
       }
 
@@ -1310,6 +1312,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           }
         }
       }
+      const rawDienGiai1 = colDienGiai1 !== -1 && vals[colDienGiai1] !== undefined && vals[colDienGiai1] !== null ? String(vals[colDienGiai1]).trim() : '';
+      const rawDienGiai2 = colDienGiai2 !== -1 && vals[colDienGiai2] !== undefined && vals[colDienGiai2] !== null ? String(vals[colDienGiai2]).trim() : '';
+      const rawDienGiai3 = colDienGiai3 !== -1 && vals[colDienGiai3] !== undefined && vals[colDienGiai3] !== null ? String(vals[colDienGiai3]).trim() : '';
       const rawGhiChu = colGhiChu !== -1 && vals[colGhiChu] ? String(vals[colGhiChu]).trim() : '';
       const rawXepLoaiCVHT =
         isCvhtRow && colXepLoai !== -1 && vals[colXepLoai] ? String(vals[colXepLoai]).trim() : undefined;
@@ -1327,10 +1332,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           : undefined;
       const rawSoNgayCT =
         colSoNgay !== -1 && vals[colSoNgay] !== undefined && vals[colSoNgay] !== ''
-          ? Number(vals[colSoNgay])
+          ? Number(vals[colSoNgay]) || 0
           : mappedDepartmentUnit === 'tuyen_sinh'
           ? rawSoLuong
-          : undefined;
+          : 0;
       const rawDiaBanTS = colDiaBan !== -1 && vals[colDiaBan] ? String(vals[colDiaBan]).trim() : undefined;
       const rawHoanThanh = colMucDoHoanThanh !== -1 && vals[colMucDoHoanThanh] ? String(vals[colMucDoHoanThanh]).toLowerCase() : '';
       const mucDoHoanThanhNCKH =
@@ -1399,7 +1404,10 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         maCV: rawMaCV || (mappedDepartmentUnit === 'tuyen_sinh' ? 'CTTS' : mappedDepartmentUnit === 'co_van_hoc_tap' ? 'CVHT' : undefined),
         tenCongViec: dutyCatalogItem?.tenCV,
         quyDoiSoGio: dutyCatalogItem?.heSoQuyDoi,
-        soLuong: rawSoLuong ?? rawSoNgayCT,
+        soLuong: rawSoLuong ?? rawSoNgayCT ?? 0,
+        dienGiai1: rawDienGiai1 || undefined,
+        dienGiai2: rawDienGiai2 || undefined,
+        dienGiai3: rawDienGiai3 || undefined,
         tongSoGioTheoCV: dutyCatalogItem ? qc : undefined,
         dieuKien: rawDieuKien || dutyCatalogItem?.dieuKien,
         nhiemVuKiemNhiem: mappedDepartmentUnit === 'cong_tac_khac' ? hocPhan : undefined,

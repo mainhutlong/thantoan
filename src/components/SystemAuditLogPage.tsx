@@ -14,6 +14,7 @@ import {
   FileSpreadsheet
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { saveWorkbookToFile } from '../utils/excelTemplateGenerator';
 import { SystemAuditLog } from '../types';
 
 export const INITIAL_AUDIT_LOGS: SystemAuditLog[] = [
@@ -151,7 +152,7 @@ export const SystemAuditLogPage: React.FC = () => {
     const worksheet = XLSX.utils.json_to_sheet(dataToExport);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Audit_Logs');
-    XLSX.writeFile(workbook, `TDU_Nhat_Ky_He_Thong_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    saveWorkbookToFile(workbook, `TDU_Nhat_Ky_He_Thong_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   return (

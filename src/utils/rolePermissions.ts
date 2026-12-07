@@ -32,7 +32,7 @@ export interface EffectiveUserScope {
   // Trang mặc định ngay khi đăng nhập thành công
   defaultSidebarItem: string;
   defaultDepartment: DepartmentUnit;
-  defaultOtherDutiesTab: 'tong_quan' | 'mau_import';
+  defaultOtherDutiesTab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet';
 }
 
 const isUserInCustomAdminStorage = (email: string, staffCode: string): boolean => {
@@ -233,7 +233,7 @@ export const resolveEffectiveUserScope = (
 
   let defaultSidebarItem = 'trang_chu';
   let defaultDepartment: DepartmentUnit = 'dao_tao';
-  let defaultOtherDutiesTab: 'tong_quan' | 'mau_import' = 'tong_quan';
+  let defaultOtherDutiesTab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' = 'xem_chi_tiet';
 
   if (isDaoTao) {
     defaultSidebarItem = 'ke_khai_upload';
@@ -241,7 +241,7 @@ export const resolveEffectiveUserScope = (
   } else if (isKhaoThi || isTuyenSinh || isChuyenVienKhoa || isCVHT) {
     defaultSidebarItem = 'ke_khai_upload';
     defaultDepartment = 'cong_tac_khac';
-    defaultOtherDutiesTab = 'tong_quan';
+    defaultOtherDutiesTab = 'xem_chi_tiet';
   } else if (isTaiChinh) {
     defaultSidebarItem = 'tong_thanh_toan';
   } else if (isGiangVien || isQLKH) {
