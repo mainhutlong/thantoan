@@ -488,18 +488,10 @@ export const OTHER_DUTIES_IMPORT_TEMPLATES: OtherDutyTemplateOption[] = [
     badgeColor: 'text-amber-700 bg-amber-50 border-amber-200',
   },
   {
-    id: 'co_van_hoc_tap',
-    title: '3. Mẫu Công tác Cố vấn học tập',
-    unitLabel: 'Phòng CTSV / Khoa',
-    description: 'Mã CV: CVHT (Loại A/B, Sĩ số, Số học kỳ)',
-    fileName: 'Mau_Co_Van_Hoc_Tap_TDU_2026_2027.xlsx',
-    badgeColor: 'text-teal-700 bg-teal-50 border-teal-200',
-  },
-  {
     id: 'cong_tac_khac',
-    title: '4. Mẫu Khoa & Quản lý Phòng thí nghiệm',
-    unitLabel: 'Thực tập, Đồ án, KLTN, PTN, Dự giờ, Hội giảng',
-    description: '19 Mã CV Khoa/PTN (Số TC chỉ mở cho Đồ án môn học DAC1, DAC2)',
+    title: '3. Mẫu Khoa quản lý (Đồ án, CVHT, PTN, ĐBCL)',
+    unitLabel: 'Thực tập, Đồ án, KLTN, CVHT, PTN, Dự giờ, Hội giảng',
+    description: '20 Mã CV Khoa quản lý & Cố vấn học tập (mở Số TC cho DAC1/DAC2; mở Lớp/Xếp loại/Số HK cho CVHT)',
     fileName: 'Mau_Cong_Tac_Khac_TDU_2026_2027.xlsx',
     badgeColor: 'text-emerald-700 bg-emerald-50 border-emerald-200',
   },
@@ -1241,15 +1233,18 @@ export const buildDepartmentExcelTemplateBytes = (
     buildPersonnelLookupSheet(wb, personnel);
     outputFileName = 'Mau_Tuyen_Sinh_Truyen_Thong_TDU_2026_2027.xlsx';
   } else if (dept === 'cong_tac_khac') {
-    // 6. KHOA QUẢN LÝ / CÔNG TÁC KHÁC: Không nhân 19 mã; điền sẵn 1 dòng/GV kèm Dropdown Mã CV Khoa/PTN
-    const dutyCatalogRef = `DanhMuc_TraCuu_MaCV!$B$10:$F$${9 + Math.max(1, allDuties.length)}`;
+    // 6. KHOA QUẢN LÝ (bao gồm Đồ án, Thực tập, PTN, ĐBCL & Cố vấn học tập CVHT; loại trừ Khảo thí & Tuyển sinh)
+    const khoaDuties = allDuties.filter(
+      (d) => d.donViQuanLy !== 'khao_thi' && d.donViQuanLy !== 'tuyen_sinh'
+    );
+    const dutyCatalogRef = `DanhMuc_TraCuu_MaCV!$B$10:$F$${9 + Math.max(1, khoaDuties.length)}`;
     const totalRows = Math.max(TEMPLATE_DATA_ROW_COUNT, scopedPersonnel.length + EXTRA_DROPDOWN_BUFFER_ROWS);
     const dynamicEndRow = syncPrimaryEndRow(totalRows);
     const courseProjectCodes = Array.from(
       new Set([
         'DAC1',
         'DAC2',
-        ...allDuties
+        ...khoaDuties
           .filter((d) => d.kieuTinh === 'CREDIT_MULTIPLIER')
           .map((d) => String(d.maCV || '').trim().toUpperCase()),
       ])
@@ -1257,25 +1252,54 @@ export const buildDepartmentExcelTemplateBytes = (
     const courseOrExpr = courseProjectCodes.map((c) => `F10="${c}"`).join(',');
     const courseAndNotExpr = courseProjectCodes.map((c) => `F10<>"${c}"`).join(',');
 
-    validations.push({
-      sheetIndex: 1,
-      sqref: `F10:F${dynamicEndRow}`,
-      formula1: `=DanhMuc_TraCuu_MaCV!$B$10:$B$${9 + Math.max(1, allDuties.length)}`,
-      promptTitle: 'Chọn Mã công việc',
-      prompt: 'Chọn Mã CV Khoa/PTN; Tên nhiệm vụ, Định mức & Số tiết QC tự động tính.',
-    });
-    validations.push({
-      sheetIndex: 1,
-      type: 'custom',
-      sqref: `I10:I${dynamicEndRow}`,
-      formula1: `=OR(${courseOrExpr})`,
-      allowBlank: true,
-      errorStyle: 'stop',
-      promptTitle: 'Số TC (Chỉ áp dụng ĐAMH)',
-      prompt: `Bị khóa ở các mã công việc khác. Chỉ nhập Số TC khi Mã CV là ${courseProjectCodes.join(', ')} (Đồ án môn học).`,
-      errorTitle: 'Ô Số TC đã bị khóa',
-      error: `Số TC chỉ áp dụng cho Đồ án môn học (${courseProjectCodes.join(', ')}). Vui lòng để trống ô này ở các mã công việc khác!`,
-    });
+    validations.push(
+      {
+        sheetIndex: 1,
+        sqref: `F10:F${dynamicEndRow}`,
+        formula1: `=DanhMuc_TraCuu_MaCV!$B$10:$B$${9 + Math.max(1, khoaDuties.length)}`,
+        promptTitle: 'Chọn Mã công việc Khoa quản lý',
+        prompt: 'Chọn Mã CV Khoa/PTN hoặc CVHT; Tên nhiệm vụ, Định mức & Số tiết QC tự động tính.',
+      },
+      {
+        sheetIndex: 1,
+        type: 'custom',
+        sqref: `I10:I${dynamicEndRow}`,
+        formula1: `=OR(${courseOrExpr})`,
+        allowBlank: true,
+        errorStyle: 'stop',
+        promptTitle: 'Số TC (Chỉ áp dụng ĐAMH)',
+        prompt: `Chỉ nhập Số TC khi Mã CV là ${courseProjectCodes.join(', ')} (Đồ án môn học).`,
+        errorTitle: 'Ô Số TC đã bị khóa',
+        error: `Số TC chỉ áp dụng cho Đồ án môn học (${courseProjectCodes.join(', ')}). Vui lòng để trống ô này ở các mã công việc khác!`,
+      },
+      {
+        sheetIndex: 1,
+        type: 'custom',
+        sqref: `J10:J${dynamicEndRow}`,
+        formula1: '=F10="CVHT"',
+        allowBlank: true,
+        errorStyle: 'stop',
+        promptTitle: 'Lớp phụ trách (Chỉ áp dụng CVHT)',
+        prompt: 'Chỉ nhập Tên lớp sinh viên khi Mã CV là CVHT (VD: ĐHCNTT24A).',
+        errorTitle: 'Ô Lớp CVHT đã bị khóa',
+        error: 'Lớp phụ trách CVHT chỉ áp dụng khi Mã công việc là CVHT!',
+      },
+      {
+        sheetIndex: 1,
+        sqref: `K10:K${dynamicEndRow}`,
+        formula1: '"A,B"',
+        promptTitle: 'Xếp loại CVHT (A/B)',
+        prompt: 'Chọn A hoặc B khi Mã CV là CVHT (bỏ trống với các mã khác).',
+      },
+      {
+        sheetIndex: 1,
+        sqref: `L10:L${dynamicEndRow}`,
+        formula1: '"1,2,3"',
+        promptTitle: 'Số học kỳ CVHT (1-3)',
+        prompt: 'Chọn số học kỳ cố vấn (1, 2 hoặc 3) khi Mã CV là CVHT.',
+      }
+    );
+
     conditionalFormats.push(
       {
         sheetIndex: 1,
@@ -1290,6 +1314,20 @@ export const buildDepartmentExcelTemplateBytes = (
         formula: `AND(${courseAndNotExpr})`,
         style: 'locked_gray',
         priority: 2,
+      },
+      {
+        sheetIndex: 1,
+        sqref: `J10:L${dynamicEndRow}`,
+        formula: 'F10="CVHT"',
+        style: 'active_yellow',
+        priority: 3,
+      },
+      {
+        sheetIndex: 1,
+        sqref: `J10:L${dynamicEndRow}`,
+        formula: 'F10<>"CVHT"',
+        style: 'locked_gray',
+        priority: 4,
       }
     );
 
@@ -1300,28 +1338,35 @@ export const buildDepartmentExcelTemplateBytes = (
       { header: 'Học vị (*)', key: 'hoc_vi', width: 12, isYellow: true, align: 'center' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 26, isYellow: true, align: 'left' },
       { header: 'Mã công việc (*)', key: 'ma_cv', width: 16, isYellow: true, align: 'center' },
-      { header: 'Tên nhiệm vụ / Công tác (*)', key: 'ten_nhiem_vu', width: 44, isYellow: true, align: 'left' },
-      { header: 'Số lượng (SV/Lượt/Ngày) (*)', key: 'so_luong', width: 22, isYellow: true, align: 'center' },
-      { header: 'Số TC (ĐAMH)', key: 'so_tin_chi', width: 15, align: 'center' },
-      { header: 'Đơn vị tính / Định mức', key: 'dieu_kien', width: 22, align: 'center' },
-      { header: 'Thời gian / Căn cứ phân công', key: 'thoi_gian_phan_cong', width: 30, align: 'left' },
-      { header: 'Số tiết QC quy đổi (*)', key: 'so_tiet_qc_quy đổi'.replace('đổi', 'doi'), width: 20, isYellow: true, align: 'right' },
-      { header: 'Ghi chú', key: 'ghi_chu', width: 32, align: 'left' },
+      { header: 'Tên nhiệm vụ / Công tác (*)', key: 'ten_nhiem_vu', width: 40, isYellow: true, align: 'left' },
+      { header: 'Số lượng / Sĩ số SV (*)', key: 'so_luong', width: 20, isYellow: true, align: 'center' },
+      { header: 'Số TC (ĐAMH)', key: 'so_tin_chi', width: 14, align: 'center' },
+      { header: 'Lớp phụ trách CVHT', key: 'lop_phu_trach_cvht', width: 20, align: 'center' },
+      { header: 'Xếp loại CVHT (A/B)', key: 'xep_loai', width: 18, align: 'center' },
+      { header: 'Số học kỳ (1-3)', key: 'so_hk', width: 15, align: 'center' },
+      { header: 'Đơn vị tính / Định mức', key: 'dieu_kien', width: 24, align: 'center' },
+      { header: 'Thời gian / Căn cứ phân công', key: 'thoi_gian_phan_cong', width: 28, align: 'left' },
+      { header: 'Số tiết QC quy đổi (*)', key: 'so_tiet_qc_quy_doi', width: 20, isYellow: true, align: 'right' },
+      { header: 'Ghi chú', key: 'ghi_chu', width: 30, align: 'left' },
     ];
 
     const rows = Array.from({ length: totalRows }, (_, idx) => {
       const rowNum = 10 + idx;
       const sp = idx < scopedPersonnel.length ? scopedPersonnel[idx] : undefined;
       const rowCourseOrExpr = courseProjectCodes.map((c) => `F${rowNum}="${c}"`).join(',');
-      const qcFormula = `IF(OR(F${rowNum}="",H${rowNum}=""),"",IF(OR(${rowCourseOrExpr}),ROUND(H${rowNum}*IF(I${rowNum}="",1,I${rowNum})*IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},5,FALSE),0),2),ROUND(H${rowNum}*IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},5,FALSE),0),2)))`;
+      const cvhtRowExpr = `ROUND(IF(UPPER(K${rowNum})="A",IF(H${rowNum}<=50,30,IF(H${rowNum}<=80,35,IF(H${rowNum}<=110,40,45))),IF(H${rowNum}<=50,20,IF(H${rowNum}<=80,25,IF(H${rowNum}<=110,30,35))))*IF(L${rowNum}="",1,L${rowNum})/3,2)`;
+      const qcFormula = `IF(OR(F${rowNum}="",H${rowNum}=""),"",IF(F${rowNum}="CVHT",IF(K${rowNum}="","",${cvhtRowExpr}),IF(OR(${rowCourseOrExpr}),ROUND(H${rowNum}*IF(I${rowNum}="",1,I${rowNum})*IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},5,FALSE),0),2),ROUND(H${rowNum}*IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},5,FALSE),0),2))))`;
       return [
         makeSttCell(rowNum, sp ? idx + 1 : undefined),
         sp ? sp.maNhanSu : '',
         makeNameCell(rowNum, sp?.hoTen),
         makeDegreeCell(rowNum, sp?.hocVi),
         makeUnitCell(rowNum, sp?.donVi),
-        '', // Chọn Mã CV theo thực tế phát sinh (nếu làm nhiều việc thì chèn thêm dòng)
+        '', // Chọn Mã CV theo thực tế phát sinh (chèn thêm dòng nếu 1 GV có nhiều công việc)
         buildFormulaCell(`IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},2,FALSE),"")`),
+        '',
+        '',
+        '',
         '',
         '',
         buildFormulaCell(`IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},4,FALSE),"")`),
@@ -1332,23 +1377,23 @@ export const buildDepartmentExcelTemplateBytes = (
     });
 
     const ws = createStyledWorksheet(
-      `MẪU THÊM CÔNG TÁC KHÁC & QUY ĐỔI GIỜ CHUẨN (${periodLabel.toUpperCase()})`,
+      `MẪU THÊM CÔNG TÁC KHOA QUẢN LÝ & CỐ VẤN HỌC TẬP (${periodLabel.toUpperCase()})`,
       columns,
       rows,
       undefined,
       {
-        subTitle: `${periodLabel} | ${scopeLabel}: Đã điền sẵn ${scopedPersonnel.length} GV — Chọn Mã CV + nhập Số lượng (chèn thêm dòng nếu 1 GV có nhiều công việc)`,
-        unitName: 'PHÒNG QUẢN LÝ ĐÀO TẠO',
+        subTitle: `${periodLabel} | ${scopeLabel}: Đã điền sẵn ${scopedPersonnel.length} GV — Chọn Mã CV + nhập Số lượng/Sĩ số (hỗ trợ cả Đồ án DAC1/DAC2 & Cố vấn học tập CVHT)`,
+        unitName: 'KHOA CHUYÊN MÔN / QUẢN LÝ ĐÀO TẠO',
         groupByColIndex: 1,
       }
     );
     XLSX.utils.book_append_sheet(wb, ws, 'Mau_Kekhai_Cong_Tac_Khac');
     buildDutyLookupSheet(
       wb,
-      allDuties,
+      khoaDuties,
       'DanhMuc_TraCuu_MaCV',
-      'BẢNG TRA CỨU MÃ CÔNG VIỆC & HỆ SỐ QUY ĐỔI GIỜ CHUẨN - TRƯỜNG ĐH TÂY ĐÔ',
-      'PHÒNG QUẢN LÝ ĐÀO TẠO'
+      'BẢNG TRA CỨU MÃ CÔNG VIỆC KHOA QUẢN LÝ & CVHT - TRƯỜNG ĐH TÂY ĐÔ',
+      'KHOA CHUYÊN MÔN'
     );
     buildPersonnelLookupSheet(wb, personnel);
     outputFileName = 'Mau_Cong_Tac_Khac_TDU_2026_2027.xlsx';

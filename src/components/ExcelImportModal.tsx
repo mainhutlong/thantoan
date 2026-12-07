@@ -61,7 +61,8 @@ interface ExcelImportModalProps {
   onClose: () => void;
   onImportTeaching: (
     records: TeachingRecord[],
-    isAppend: boolean
+    isAppend: boolean,
+    fileName?: string
   ) => void | Promise<{ success: boolean; inserted?: number; message?: string } | void>;
   isAppendMode: boolean;
   appMode: AppMode;
@@ -124,14 +125,17 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     message?: string;
   } | null>(null);
 
-  // 4. Quản lý Ô / Dialog Xác nhận lần cuối trước khi Import & Danh mục Mã CV từ MySQL
+  // 4. Quản lý Ô / Dialog Xác nhận lần cuối trước khi Import & Danh mục Mã CV + Nhân sự từ MySQL
   const [isConfirmOpen, setIsConfirmOpen] = useState<boolean>(false);
   const [sharedJobDuties, setSharedJobDuties] = useState<JobDutyItem[]>(INITIAL_JOB_DUTIES);
+  const [livePersonnelMap, setLivePersonnelMap] = useState<
+    Map<string, { maNhanSu: string; hoTen: string; hocVi: string; donVi: string }>
+  >(new Map());
 
   // Chế độ Công tác khác gọn nhẹ: không bắt chọn Khoa/Đơn vị, kiểm tra & báo cáo dòng đúng/sai ngay dưới nút Import
   const isOtherDutyMode = OTHER_DUTY_DEPTS.includes(departmentUnit);
 
-  // Đồng bộ danh mục Mã CV dùng chung từ MySQL khi mở Import
+  // Đồng bộ danh mục Mã CV & Nhân sự dùng chung từ MySQL khi mở Import
   useEffect(() => {
     if (!isOpen) return;
     fetch('/api/job-duties')
@@ -139,6 +143,27 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       .then((res) => {
         if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
           setSharedJobDuties(res.data);
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/users')
+      .then((res) => res.json())
+      .then((res) => {
+        if (res && res.success && Array.isArray(res.data) && res.data.length > 0) {
+          const map = new Map<string, { maNhanSu: string; hoTen: string; hocVi: string; donVi: string }>();
+          res.data.forEach((u: any) => {
+            const code = String(u?.maNhanSu || '').trim().toUpperCase();
+            if (code) {
+              map.set(code, {
+                maNhanSu: String(u.maNhanSu).trim(),
+                hoTen: stripAcademicTitle(String(u.hoTen || '')),
+                hocVi: String(u.hocVi || u.hocHam || 'ThS').trim(),
+                donVi: String(u.donVi || 'Trường ĐH Tây Đô').trim(),
+              });
+            }
+          });
+          setLivePersonnelMap(map);
         }
       })
       .catch(() => {});
@@ -238,8 +263,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       sample: 'Mau_Co_Van_Hoc_Tap_TDU.xlsx',
     },
     cong_tac_khac: {
-      name: 'Công tác khác (Thực tập, Đồ án, PTN, ĐBCL...)',
-      task: 'Kê khai công tác khác: Hướng dẫn thực tập, đồ án môn học, niên luận, PTN, ĐBCL...',
+      name: 'Khoa quản lý (Đồ án, CVHT, PTN, ĐBCL...)',
+      task: 'Kê khai Khoa quản lý: Hướng dẫn thực tập, đồ án, KLTN, cố vấn học tập, PTN, ĐBCL...',
       sample: 'Mau_Cong_Tac_Khac_TDU_2026_2027.xlsx',
     },
     all: {
@@ -350,17 +375,46 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
         // Chế độ Công tác khác: Không ép đối soát Khoa; kiểm tra chi tiết từng dòng để báo dòng đúng/sai + chú thích
         if (isOtherDutyMode) {
-          const matchedStaff = findPersonnelByCode(rawMaGV);
+          const liveStaff = rawMaGV ? livePersonnelMap.get(rawMaGV.toUpperCase()) : undefined;
+          const staticStaff = findPersonnelByCode(rawMaGV);
+          const matchedStaff = liveStaff
+            ? {
+                ...(staticStaff || {}),
+                maNhanSu: liveStaff.maNhanSu,
+                hoTen: liveStaff.hoTen,
+                hocVi: liveStaff.hocVi,
+                donVi: liveStaff.donVi,
+              }
+            : staticStaff;
+          const resolvedHoTen = rawHoTen || matchedStaff?.hoTen || '';
           const reasons: string[] = [];
           const notes: string[] = [];
 
           if (!rawMaGV) {
             reasons.push('Thiếu Mã giảng viên');
             notes.push('Nhập Mã giảng viên hợp lệ (VD: TDU0001).');
+          } else if (livePersonnelMap.size > 0 && !liveStaff) {
+            otherWarnings.push({
+              rowNumber: rowNum,
+              maGV: rawMaGV,
+              hoTen: resolvedHoTen || '—',
+              maCV: effectiveMaCV || '—',
+              reason: `Mã GV "${rawMaGV}" chưa có trong bảng Người dùng MySQL`,
+              note: 'Nếu là giảng viên cơ hữu, kiểm tra lại mã nhân sự; nếu thỉnh giảng thì vẫn có thể import.',
+            });
           }
-          if (!rawHoTen) {
+          if (!resolvedHoTen) {
             reasons.push('Thiếu Họ tên giảng viên');
             notes.push('Điền đầy đủ Họ và tên giảng viên (hoặc chọn Mã GV để tự điền).');
+          }
+
+          if (
+            mappedDepartmentUnit === 'cong_tac_khac' &&
+            ['RDTL', 'RDTN', 'CTHK', 'CTHK_SDH', 'CBHK', 'CTTS'].includes(effectiveMaCV)
+          ) {
+            const ownerLabel = effectiveMaCV === 'CTTS' ? 'Tuyển sinh' : 'Khảo thí';
+            reasons.push(`Mã "${effectiveMaCV}" thuộc phân hệ ${ownerLabel}`);
+            notes.push(`Vui lòng import mã ${effectiveMaCV} tại mục "${ownerLabel}" thay vì Khoa quản lý.`);
           }
 
           if (mappedDepartmentUnit === 'co_van_hoc_tap' || effectiveMaCV === 'CVHT') {
@@ -530,7 +584,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       setGeneralValidationErrors(generalErrors);
       setParsedRows(processed);
     },
-    [currentRecords, sharedJobDuties, isOtherDutyMode, mappedDepartmentUnit, currentDeptMeta.name]
+    [currentRecords, sharedJobDuties, isOtherDutyMode, mappedDepartmentUnit, currentDeptMeta.name, livePersonnelMap]
   );
 
   /**
@@ -703,19 +757,21 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
         // Tự động bỏ qua các dòng điền sẵn GV nhưng chưa nhập Số lượng / Mã CV / Lớp CVHT
         const dataRows = candidateRows.filter((r: any) => {
-          if (mappedDepartmentUnit === 'co_van_hoc_tap') {
+          const rowMaCV = hdrMaCV !== -1 ? String(r[hdrMaCV] ?? '').trim().toUpperCase() : '';
+          if (mappedDepartmentUnit === 'co_van_hoc_tap' || rowMaCV === 'CVHT') {
             const hasLop = hdrLopCVHT !== -1 && String(r[hdrLopCVHT] ?? '').trim() !== '';
             const hasSiSo = hdrSiSo !== -1 && !isBlankOrZeroForPreFill(r[hdrSiSo]);
+            const hasQty = hdrSoLuong !== -1 && !isBlankOrZeroForPreFill(r[hdrSoLuong]);
             const hasXepLoai = hdrXepLoai !== -1 && String(r[hdrXepLoai] ?? '').trim() !== '';
             const hasHours = hdrThucGiang !== -1 && !isBlankOrZeroForPreFill(r[hdrThucGiang]);
-            return hasLop || hasSiSo || hasXepLoai || hasHours;
+            return hasLop || hasSiSo || hasQty || hasXepLoai || hasHours;
           }
           if (hdrMaCV !== -1 && (hdrSoLuong !== -1 || hdrThucGiang !== -1)) {
             const hasQty = hdrSoLuong !== -1 && !isBlankOrZeroForPreFill(r[hdrSoLuong]);
             const hasHours = hdrThucGiang !== -1 && !isBlankOrZeroForPreFill(r[hdrThucGiang]);
             if (mappedDepartmentUnit === 'cong_tac_khac') {
-              // Ở Khoa quản lý: cột Mã CV bắt đầu trống; nếu người dùng đã chọn Mã CV hoặc nhập Số lượng -> giữ lại để kiểm tra
-              const hasMaCV = String(r[hdrMaCV] ?? '').trim() !== '';
+              // Ở Khoa quản lý: cột Mã CV bắt đầu trống; nếu người dùng đã chọn Mã CV (khác CVHT) hoặc nhập Số lượng -> giữ lại để kiểm tra
+              const hasMaCV = rowMaCV !== '';
               return hasMaCV || hasQty || hasHours;
             }
             return hasQty || hasHours;
@@ -885,7 +941,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const records = buildRecordsFromRows(validRows);
       setIsImporting(true);
       try {
-        const res = await onImportTeaching(records, localAppendMode);
+        const res = await onImportTeaching(records, localAppendMode, file.name);
         if (res && res.success === false) {
           setFileError(res.message || 'Lỗi khi lưu dữ liệu xuống MySQL.');
         } else {
@@ -1039,8 +1095,16 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const rawCanCu = colCanCu !== -1 && vals[colCanCu] ? String(vals[colCanCu]).trim() : '';
 
       const dutyCatalogItem = rawMaCV ? findJobDutyByCode(rawMaCV, sharedJobDuties) : undefined;
+      const preLopCvht = colLopCVHT !== -1 && vals[colLopCVHT] ? String(vals[colLopCVHT]).trim() : '';
+      const isCvhtRow =
+        rawMaCV === 'CVHT' ||
+        mappedDepartmentUnit === 'co_van_hoc_tap' ||
+        Boolean(colXepLoai !== -1 && (vals[colXepLoai] || preLopCvht));
+
       let finalTenHocPhan = colHocPhan !== -1 ? String(vals[colHocPhan] || '') : '';
-      if (mappedDepartmentUnit === 'cong_tac_khac') {
+      if (isCvhtRow) {
+        finalTenHocPhan = preLopCvht ? `Cố vấn học tập - ${preLopCvht}` : dutyCatalogItem?.tenCV || 'Cố vấn học tập';
+      } else if (mappedDepartmentUnit === 'cong_tac_khac') {
         if (!finalTenHocPhan || finalTenHocPhan === currentDeptMeta.task) {
           finalTenHocPhan = dutyCatalogItem?.tenCV || 'Nhiệm vụ công tác khác & ĐBCL';
         }
@@ -1095,7 +1159,6 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         if (nckhHours > 0) thucGiang = nckhHours;
       } else if (mappedDepartmentUnit === 'cong_tac_khac') {
         const explicitHours = colThucGiang !== -1 ? Number(vals[colThucGiang]) || 0 : 0;
-        const isCvhtRow = rawMaCV === 'CVHT' || (colXepLoai !== -1 && (vals[colXepLoai] || vals[colLopCVHT]));
         let dutyHours = explicitHours;
         if (!dutyHours) {
           if (isCvhtRow) {
@@ -1132,8 +1195,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       } else if (thucGiang > 0 && lt === 0 && th === 0) {
         if (phanLoaiGiangDay === 'thuc_hanh_thuc_tap') th = thucGiang;
         else lt = thucGiang;
-      } else if (thucGiang === 0) {
-        thucGiang = mappedDepartmentUnit === 'nckh' ? 60 : mappedDepartmentUnit === 'cong_tac_khac' ? 20 : 30;
+      } else if (thucGiang === 0 && !isOtherDutyMode) {
+        thucGiang = mappedDepartmentUnit === 'nckh' ? 60 : 30;
         if (phanLoaiGiangDay === 'thuc_hanh_thuc_tap') th = 30;
         else lt = 30;
       }
@@ -1182,13 +1245,13 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const rawSoHKCVHT =
         colSoHK !== -1 && vals[colSoHK] !== undefined && vals[colSoHK] !== '' && !isNaN(Number(vals[colSoHK]))
           ? Number(vals[colSoHK])
-          : mappedDepartmentUnit === 'co_van_hoc_tap'
+          : isCvhtRow
           ? 1
           : undefined;
       const rawLopCVHT =
         colLopCVHT !== -1 && vals[colLopCVHT]
           ? String(vals[colLopCVHT]).trim()
-          : mappedDepartmentUnit === 'co_van_hoc_tap'
+          : isCvhtRow
           ? maLop
           : undefined;
       const rawSoNgayCT =
@@ -1215,7 +1278,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         soCCCD,
         hocHamHocVi: hocVi,
         khoaBoMon: khoa,
-        phongBanQuanLy: mappedDepartmentUnit,
+        phongBanQuanLy: isCvhtRow ? 'co_van_hoc_tap' : mappedDepartmentUnit,
         loaiHoatDong:
           mappedDepartmentUnit === 'nckh'
             ? theLoaiNCKH || 'Nghiên cứu khoa học'
@@ -1290,7 +1353,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
     if (rowsToImport.length === 0) return;
     const records = buildRecordsFromRows(rowsToImport);
-    onImportTeaching(records, localAppendMode);
+    onImportTeaching(records, localAppendMode, file?.name);
     onClose();
   };
 

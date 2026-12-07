@@ -1,8 +1,9 @@
--- MariaDB dump 10.19-12.2.2-MariaDB, for Win64 (AMD64)
+/*M!999999\- enable the sandbox mode */ 
+-- MariaDB dump 10.19  Distrib 10.11.19-MariaDB, for Win64 (AMD64)
 --
 -- Host: localhost    Database: tdu_thantoan_db
 -- ------------------------------------------------------
--- Server version	10.4.32-MariaDB
+-- Server version	10.11.19-MariaDB
 
 /*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
 /*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
@@ -13,7 +14,7 @@
 /*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;
 /*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;
 /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
-/*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */;
+/*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
 
 --
 -- Current Database: `tdu_thantoan_db`
@@ -56,10 +57,10 @@ CREATE TABLE `dm_cong_tac_khac` (
 -- Dumping data for table `dm_cong_tac_khac`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `dm_cong_tac_khac` WRITE;
 /*!40000 ALTER TABLE `dm_cong_tac_khac` DISABLE KEYS */;
-INSERT INTO `dm_cong_tac_khac` (`id`, `stt_hien_thi`, `ma_cong_viec`, `ma_hien_thi`, `ten_cong_viec`, `nhom_cong_tac`, `nhom_hien_thi`, `don_vi_tinh`, `dinh_muc_gio_qc`, `kieu_tinh`, `don_vi_quan_ly`, `don_gia_mac_dinh`, `phong_ban_phu_trach`, `trang_thai`, `ghi_chu`, `updated_at`) VALUES (13,1,'HDTT','HDTT','Hướng dẫn thực tập','DO_AN_KLTN','Hướng dẫn thực tập','1 ngày/1 giáo viên',2.0000,'STANDARD','khoa',120000.00,'Khoa chuyên môn','active','STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-04 04:41:39'),
+INSERT INTO `dm_cong_tac_khac` VALUES
+(13,1,'HDTT','HDTT','Hướng dẫn thực tập','DO_AN_KLTN','Hướng dẫn thực tập','1 ngày/1 giáo viên',2.0000,'STANDARD','khoa',120000.00,'Khoa chuyên môn','active','STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-04 04:41:39'),
 (14,2,'RDTL','RDTL','Ra đề - Tự luận','KHAO_THI','Ra đề','1 đề + 1 đáp án',1.0000,'STANDARD','khao_thi',120000.00,'Trung tâm Khảo thí','active','STT 2 (04/TTGG) - Trung tâm Khảo thí quản lý','2026-12-04 04:41:39'),
 (15,3,'RDTN','RDTN','Ra đề - Trắc nghiệm','KHAO_THI','Ra đề','1 đề + 1 đáp án',1.5000,'STANDARD','khao_thi',120000.00,'Trung tâm Khảo thí','active','STT 3 (04/TTGG) - Trung tâm Khảo thí quản lý','2026-12-04 04:41:39'),
 (16,4,'CTHK','CTHK','Coi thi học kỳ','KHAO_THI','Coi thi','1 ca thi',0.6500,'STANDARD','khao_thi',120000.00,'Trung tâm Khảo thí','active','STT 4 (04/TTGG) - Coi thi kết thúc học phần bậc Đại học','2026-12-04 04:41:39'),
@@ -84,11 +85,9 @@ INSERT INTO `dm_cong_tac_khac` (`id`, `stt_hien_thi`, `ma_cong_viec`, `ma_hien_t
 (35,23,'CTDG','CTDG','Công tác dự giờ','KIEM_NHIEM_KHAC','Công tác dự giờ','1 lần',1.0000,'STANDARD','khoa',120000.00,'Khoa chuyên môn','active','STT 23 (04/TTGG) - Có biên bản dự giờ','2026-12-04 04:41:40'),
 (36,24,'TGHG','TGHG','Tham gia hội giảng','KIEM_NHIEM_KHAC','Tham gia hội giảng','1 lần',1.0000,'STANDARD','khoa',120000.00,'Khoa chuyên môn','active','STT 24 (04/TTGG) - Hội giảng cấp Khoa / Trường','2026-12-04 04:41:40'),
 (37,25,'CTTS','CTTS','Công tác tuyển sinh','TUYEN_SINH','Công tác tuyển sinh','1 ngày',2.5000,'STANDARD','tuyen_sinh',120000.00,'Phòng Tuyển sinh & TT','active','STT 25 (04/TTGG) - Phòng Tuyển sinh và Truyền thông quản lý','2026-12-04 04:41:40'),
-(38,26,'CVHT','CVHT','Cố vấn học tập (Loại A/B, Sĩ số lớp, Số học kỳ)','CO_VAN_HOC_TAP','Cố vấn học tập','Định mức (A:30-45 / B:20-35) × Số HK / 3',0.0000,'CVHT_FORMULA','ctsv',120000.00,'Phòng CTCT - QLSV / Khoa','active','STT 26-34 (04/TTGG) - Tính động theo thuật toán Cố vấn học tập (tối đa 3 lớp/GV)','2026-12-04 04:41:40');
+(38,26,'CVHT','CVHT','Cố vấn học tập (Loại A/B, Sĩ số lớp, Số học kỳ)','CO_VAN_HOC_TAP','Cố vấn học tập','Định mức (A:30-45 / B:20-35) × Số HK / 3',0.0000,'CVHT_FORMULA','ctsv',120000.00,'Khoa chuyên môn / CTSV','active','STT 26-34 (04/TTGG) - Tính động theo thuật toán Cố vấn học tập (tối đa 3 lớp/GV)','2026-12-06 14:57:28');
 /*!40000 ALTER TABLE `dm_cong_tac_khac` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `don_vi`
@@ -113,10 +112,10 @@ CREATE TABLE `don_vi` (
 -- Dumping data for table `don_vi`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `don_vi` WRITE;
 /*!40000 ALTER TABLE `don_vi` DISABLE KEYS */;
-INSERT INTO `don_vi` (`id`, `ma_don_vi`, `ten_don_vi`, `khoi`, `trang_thai`, `created_at`) VALUES (1,'HDCV','Hội đồng cố vấn','PHONG_BAN',1,'2026-11-18 08:23:23'),
+INSERT INTO `don_vi` VALUES
+(1,'HDCV','Hội đồng cố vấn','PHONG_BAN',1,'2026-11-18 08:23:23'),
 (2,'HDT','Hội đồng trường','PHONG_BAN',1,'2026-11-18 08:23:23'),
 (3,'BGH','Ban Giám hiệu','PHONG_BAN',1,'2026-11-18 08:23:23'),
 (4,'KCB','Khoa cơ bản','KHOA',1,'2026-11-18 08:23:23'),
@@ -144,8 +143,6 @@ INSERT INTO `don_vi` (`id`, `ma_don_vi`, `ten_don_vi`, `khoi`, `trang_thai`, `cr
 (26,'VPD','Văn phòng Đảng','PHONG_BAN',1,'2026-11-18 08:23:24');
 /*!40000 ALTER TABLE `don_vi` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `dot_thanh_toan`
@@ -181,14 +178,12 @@ CREATE TABLE `dot_thanh_toan` (
 -- Dumping data for table `dot_thanh_toan`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `dot_thanh_toan` WRITE;
 /*!40000 ALTER TABLE `dot_thanh_toan` DISABLE KEYS */;
-INSERT INTO `dot_thanh_toan` (`id`, `ma_dot`, `ten_dot`, `nam_hoc`, `hoc_ky`, `loai_dot`, `trang_thai`, `ngay_bat_dau`, `ngay_ket_thuc`, `ngay_khoa_so`, `nguoi_khoa_so_id`, `tong_kinh_phi`, `ghi_chu`, `created_at`, `updated_at`) VALUES (1,'DOT1_2026_2027_HK1','Thanh toán Giờ giảng & Thù lao Đợt 1 - Học kỳ 1 (2026 - 2027)','2026 - 2027','Học kỳ 1','DOT_1','DANG_DOI_SOAT','2026-09-01','2027-01-31',NULL,NULL,0.00,'Đợt kê khai và quyết toán thù lao HK1 toàn trường','2026-11-19 07:40:03','2026-11-19 07:40:03');
+INSERT INTO `dot_thanh_toan` VALUES
+(1,'DOT1_2026_2027_HK1','Thanh toán Giờ giảng & Thù lao Đợt 1 - Học kỳ 1 (2026 - 2027)','2026 - 2027','Học kỳ 1','DOT_1','DANG_DOI_SOAT','2026-09-01','2027-01-31',NULL,NULL,0.00,'Đợt kê khai và quyết toán thù lao HK1 toàn trường','2026-11-19 07:40:03','2026-11-19 07:40:03');
 /*!40000 ALTER TABLE `dot_thanh_toan` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `lich_su_import_file`
@@ -200,7 +195,7 @@ DROP TABLE IF EXISTS `lich_su_import_file`;
 CREATE TABLE `lich_su_import_file` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `dot_id` int(11) NOT NULL COMMENT 'FK gắn với đợt thanh toán cụ thể',
-  `phan_he` enum('NCKH_BAI_BAO','NCKH_SEMINAR','NCKH_DE_TAI','GIO_GIANG','CONG_TAC_KHAC') NOT NULL COMMENT 'Phân hệ import dữ liệu',
+  `phan_he` enum('GIO_GIANG','CONG_TAC_KHAC') NOT NULL COMMENT 'Phân hệ import dữ liệu',
   `ten_file_goc` varchar(255) NOT NULL COMMENT 'Tên file Excel gốc khi tải lên',
   `duong_dan_file` varchar(500) DEFAULT NULL COMMENT 'Nơi lưu file gốc đính kèm trên máy chủ',
   `so_dong_hop_le` int(11) DEFAULT 0 COMMENT 'Số dòng import thành công',
@@ -225,178 +220,15 @@ CREATE TABLE `lich_su_import_file` (
 -- Dumping data for table `lich_su_import_file`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `lich_su_import_file` WRITE;
 /*!40000 ALTER TABLE `lich_su_import_file` DISABLE KEYS */;
-INSERT INTO `lich_su_import_file` (`id`, `dot_id`, `phan_he`, `ten_file_goc`, `duong_dan_file`, `so_dong_hop_le`, `so_dong_loi`, `tong_gio_qc`, `nguoi_import_id`, `don_vi_id`, `thoi_gian_import`, `ip_address`, `ghi_chu`) VALUES (1,1,'NCKH_BAI_BAO','Mau_NCKH_Bai_Bao_Khoa_Hoc_TDU_2026_2027.xlsx',NULL,3,0,170.00,1,17,'2026-11-19 07:40:04',NULL,'File import bài báo khoa học Đợt 1 HK1'),
+INSERT INTO `lich_su_import_file` VALUES
 (4,1,'CONG_TAC_KHAC','Import_tuyen_sinh.xlsx',NULL,10,0,92.50,1,1,'2026-12-04 09:29:18',NULL,'Phân hệ: tuyen_sinh (tong_quat)'),
 (5,1,'CONG_TAC_KHAC','Import_khao_thi.xlsx',NULL,40,0,188.41,224,22,'2026-12-04 09:42:49',NULL,'Phân hệ: khao_thi (tong_quat)'),
 (6,1,'CONG_TAC_KHAC','Import_co_van_hoc_tap.xlsx',NULL,9,0,211.66,197,18,'2026-12-04 09:45:32',NULL,'Phân hệ: co_van_hoc_tap (tong_quat)'),
 (7,1,'CONG_TAC_KHAC','Import_co_van_hoc_tap.xlsx',NULL,9,0,211.66,197,18,'2026-12-04 09:45:57',NULL,'Phân hệ: co_van_hoc_tap (tong_quat)');
 /*!40000 ALTER TABLE `lich_su_import_file` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
-
---
--- Table structure for table `nckh_bai_bao`
---
-
-DROP TABLE IF EXISTS `nckh_bai_bao`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8mb4 */;
-CREATE TABLE `nckh_bai_bao` (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `dot_id` int(11) NOT NULL COMMENT 'FK đợt thanh toán',
-  `import_id` int(11) DEFAULT NULL COMMENT 'FK file import gốc',
-  `stt_file` int(11) DEFAULT NULL COMMENT 'STT trên file Excel nộp',
-  `ma_giang_vien` varchar(50) NOT NULL COMMENT 'Mã nhân sự TDU',
-  `ho_ten` varchar(150) NOT NULL COMMENT 'Họ tên giảng viên',
-  `hoc_vi` varchar(50) DEFAULT 'Thạc sĩ' COMMENT 'Học vị: TS, ThS, CN...',
-  `don_vi` varchar(150) NOT NULL COMMENT 'Khoa / Đơn vị quản lý',
-  `ten_bai_bao` varchar(500) NOT NULL COMMENT 'Tên bài báo khoa học đã công bố',
-  `loai_tap_chi` varchar(100) DEFAULT 'Tạp chí Khoa học' COMMENT 'Phân loại Scopus/ISI/Trong nước/Hội thảo',
-  `gio_quy_doi` decimal(8,2) NOT NULL DEFAULT 0.00 COMMENT 'Số giờ quy chuẩn quy đổi',
-  `don_gia` decimal(15,2) DEFAULT 120000.00 COMMENT 'Đơn giá định mức thù lao/giờ (VND)',
-  `thanh_tien` decimal(15,2) DEFAULT 0.00 COMMENT 'Thành tiền = gio_quy_doi * don_gia',
-  `trang_thai_duyet` enum('CHO_DUYET','DA_DUYET','TU_CHOI') DEFAULT 'CHO_DUYET' COMMENT 'Trạng thái thẩm định',
-  `nguoi_duyet_id` bigint(20) DEFAULT NULL COMMENT 'Cán bộ QLKH thẩm duyệt (nguoi_dung.id)',
-  `ghi_chu` text DEFAULT NULL,
-  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
-  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `file_minh_chung_url` varchar(500) DEFAULT NULL COMMENT 'Đường dẫn/URL file minh chứng PDF/ảnh bài báo',
-  `ten_file_minh_chung` varchar(255) DEFAULT NULL COMMENT 'Tên file minh chứng gốc',
-  `dung_luong_file` int(11) DEFAULT NULL COMMENT 'Dung lượng file (bytes)',
-  `ngay_upload_minh_chung` datetime DEFAULT NULL COMMENT 'Thời gian tải file minh chứng lên',
-  PRIMARY KEY (`id`),
-  KEY `fk_nckh_bb_dot` (`dot_id`),
-  KEY `fk_nckh_bb_import` (`import_id`),
-  KEY `idx_nckh_bb_magv` (`ma_giang_vien`),
-  KEY `fk_nckh_bb_nguoi_duyet` (`nguoi_duyet_id`),
-  CONSTRAINT `fk_nckh_bb_dot` FOREIGN KEY (`dot_id`) REFERENCES `dot_thanh_toan` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_nckh_bb_import` FOREIGN KEY (`import_id`) REFERENCES `lich_su_import_file` (`id`) ON DELETE SET NULL,
-  CONSTRAINT `fk_nckh_bb_nguoi_duyet` FOREIGN KEY (`nguoi_duyet_id`) REFERENCES `nguoi_dung` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Dữ liệu Nghiên cứu khoa học: Bài báo khoa học';
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Dumping data for table `nckh_bai_bao`
---
-
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
-LOCK TABLES `nckh_bai_bao` WRITE;
-/*!40000 ALTER TABLE `nckh_bai_bao` DISABLE KEYS */;
-/*!40000 ALTER TABLE `nckh_bai_bao` ENABLE KEYS */;
-UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
-
---
--- Table structure for table `nckh_de_tai`
---
-
-DROP TABLE IF EXISTS `nckh_de_tai`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8mb4 */;
-CREATE TABLE `nckh_de_tai` (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `dot_id` int(11) NOT NULL COMMENT 'FK đợt thanh toán',
-  `import_id` int(11) DEFAULT NULL COMMENT 'FK file import gốc',
-  `stt_file` int(11) DEFAULT NULL COMMENT 'STT trên file Excel nộp',
-  `ma_giang_vien` varchar(50) NOT NULL COMMENT 'Mã nhân sự TDU',
-  `ho_ten` varchar(150) NOT NULL COMMENT 'Họ tên giảng viên',
-  `hoc_vi` varchar(50) DEFAULT 'Thạc sĩ' COMMENT 'Học vị: TS, ThS, CN...',
-  `don_vi` varchar(150) NOT NULL COMMENT 'Khoa / Đơn vị quản lý',
-  `ten_de_tai` varchar(500) NOT NULL COMMENT 'Tên đề tài NCKH',
-  `cap_de_tai` varchar(100) DEFAULT 'Cấp Cơ sở' COMMENT 'Cấp Bộ/Tỉnh, Cấp Cơ sở (Trường)',
-  `vai_tro_de_tai` varchar(100) DEFAULT 'Chủ nhiệm' COMMENT 'Chủ nhiệm, Thư ký, Thành viên chính',
-  `gio_quy_doi` decimal(8,2) NOT NULL DEFAULT 0.00 COMMENT 'Số giờ quy chuẩn quy đổi',
-  `don_gia` decimal(15,2) DEFAULT 120000.00 COMMENT 'Đơn giá định mức thù lao/giờ (VND)',
-  `thanh_tien` decimal(15,2) DEFAULT 0.00 COMMENT 'Thành tiền = gio_quy_doi * don_gia',
-  `trang_thai_duyet` enum('CHO_DUYET','DA_DUYET','TU_CHOI') DEFAULT 'CHO_DUYET' COMMENT 'Trạng thái thẩm định',
-  `nguoi_duyet_id` bigint(20) DEFAULT NULL COMMENT 'Cán bộ QLKH thẩm duyệt (nguoi_dung.id)',
-  `ghi_chu` text DEFAULT NULL,
-  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
-  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `file_minh_chung_url` varchar(500) DEFAULT NULL COMMENT 'Đường dẫn/URL file minh chứng PDF/ảnh bài báo',
-  `ten_file_minh_chung` varchar(255) DEFAULT NULL COMMENT 'Tên file minh chứng gốc',
-  `dung_luong_file` int(11) DEFAULT NULL COMMENT 'Dung lượng file (bytes)',
-  `ngay_upload_minh_chung` datetime DEFAULT NULL COMMENT 'Thời gian tải file minh chứng lên',
-  PRIMARY KEY (`id`),
-  KEY `fk_nckh_dt_dot` (`dot_id`),
-  KEY `fk_nckh_dt_import` (`import_id`),
-  KEY `idx_nckh_dt_magv` (`ma_giang_vien`),
-  KEY `fk_nckh_dt_nguoi_duyet` (`nguoi_duyet_id`),
-  CONSTRAINT `fk_nckh_dt_dot` FOREIGN KEY (`dot_id`) REFERENCES `dot_thanh_toan` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_nckh_dt_import` FOREIGN KEY (`import_id`) REFERENCES `lich_su_import_file` (`id`) ON DELETE SET NULL,
-  CONSTRAINT `fk_nckh_dt_nguoi_duyet` FOREIGN KEY (`nguoi_duyet_id`) REFERENCES `nguoi_dung` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Dữ liệu Nghiên cứu khoa học: Đề tài NCKH các cấp';
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Dumping data for table `nckh_de_tai`
---
-
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
-LOCK TABLES `nckh_de_tai` WRITE;
-/*!40000 ALTER TABLE `nckh_de_tai` DISABLE KEYS */;
-/*!40000 ALTER TABLE `nckh_de_tai` ENABLE KEYS */;
-UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
-
---
--- Table structure for table `nckh_seminar`
---
-
-DROP TABLE IF EXISTS `nckh_seminar`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!40101 SET character_set_client = utf8mb4 */;
-CREATE TABLE `nckh_seminar` (
-  `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `dot_id` int(11) NOT NULL COMMENT 'FK đợt thanh toán',
-  `import_id` int(11) DEFAULT NULL COMMENT 'FK file import gốc',
-  `stt_file` int(11) DEFAULT NULL COMMENT 'STT trên file Excel nộp',
-  `ma_giang_vien` varchar(50) NOT NULL COMMENT 'Mã nhân sự TDU',
-  `ho_ten` varchar(150) NOT NULL COMMENT 'Họ tên giảng viên',
-  `hoc_vi` varchar(50) DEFAULT 'Thạc sĩ' COMMENT 'Học vị: TS, ThS, CN...',
-  `don_vi` varchar(150) NOT NULL COMMENT 'Khoa / Đơn vị quản lý',
-  `ten_seminar` varchar(500) NOT NULL COMMENT 'Tên bài báo cáo Seminar / Chuyên đề học thuật',
-  `cap_to_chuc` varchar(100) DEFAULT 'Cấp Khoa/Bộ môn' COMMENT 'Cấp Khoa / Cấp Trường',
-  `gio_quy_doi` decimal(8,2) NOT NULL DEFAULT 0.00 COMMENT 'Số giờ quy chuẩn quy đổi',
-  `don_gia` decimal(15,2) DEFAULT 120000.00 COMMENT 'Đơn giá định mức thù lao/giờ (VND)',
-  `thanh_tien` decimal(15,2) DEFAULT 0.00 COMMENT 'Thành tiền = gio_quy_doi * don_gia',
-  `trang_thai_duyet` enum('CHO_DUYET','DA_DUYET','TU_CHOI') DEFAULT 'CHO_DUYET' COMMENT 'Trạng thái thẩm định',
-  `nguoi_duyet_id` bigint(20) DEFAULT NULL COMMENT 'Cán bộ QLKH thẩm duyệt (nguoi_dung.id)',
-  `ghi_chu` text DEFAULT NULL,
-  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
-  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `file_minh_chung_url` varchar(500) DEFAULT NULL COMMENT 'Đường dẫn/URL file minh chứng PDF/ảnh bài báo',
-  `ten_file_minh_chung` varchar(255) DEFAULT NULL COMMENT 'Tên file minh chứng gốc',
-  `dung_luong_file` int(11) DEFAULT NULL COMMENT 'Dung lượng file (bytes)',
-  `ngay_upload_minh_chung` datetime DEFAULT NULL COMMENT 'Thời gian tải file minh chứng lên',
-  PRIMARY KEY (`id`),
-  KEY `fk_nckh_sm_dot` (`dot_id`),
-  KEY `fk_nckh_sm_import` (`import_id`),
-  KEY `idx_nckh_sm_magv` (`ma_giang_vien`),
-  KEY `fk_nckh_sm_nguoi_duyet` (`nguoi_duyet_id`),
-  CONSTRAINT `fk_nckh_sm_dot` FOREIGN KEY (`dot_id`) REFERENCES `dot_thanh_toan` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_nckh_sm_import` FOREIGN KEY (`import_id`) REFERENCES `lich_su_import_file` (`id`) ON DELETE SET NULL,
-  CONSTRAINT `fk_nckh_sm_nguoi_duyet` FOREIGN KEY (`nguoi_duyet_id`) REFERENCES `nguoi_dung` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Dữ liệu Nghiên cứu khoa học: Seminar / Chuyên đề';
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Dumping data for table `nckh_seminar`
---
-
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
-LOCK TABLES `nckh_seminar` WRITE;
-/*!40000 ALTER TABLE `nckh_seminar` DISABLE KEYS */;
-/*!40000 ALTER TABLE `nckh_seminar` ENABLE KEYS */;
-UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `nguoi_dung`
@@ -449,10 +281,10 @@ CREATE TABLE `nguoi_dung` (
 -- Dumping data for table `nguoi_dung`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `nguoi_dung` WRITE;
 /*!40000 ALTER TABLE `nguoi_dung` DISABLE KEYS */;
-INSERT INTO `nguoi_dung` (`id`, `ma_nhan_su`, `ho_ten`, `email`, `sso_provider`, `sso_uid`, `avatar_url`, `chuc_vu`, `don_vi_id`, `gioi_tinh`, `ngay_sinh`, `hoc_ham`, `hoc_vi`, `chuyen_mon`, `nam_tot_nghiep`, `nam_cong_nhan_pgs`, `nam_cong_nhan_gs`, `nam_tuyen_dung`, `ngay_ky_hdld`, `ccsp`, `anh_van`, `tin_hoc`, `kiem_nhiem`, `don_vi_kiem_nhiem`, `trang_thai`, `lan_dang_nhap_cuoi`, `created_at`, `updated_at`) VALUES (1,'01079001','Lư Văn Điền','lvdien@tdu.edu.vn','GOOGLE',NULL,NULL,'Chủ tịch',1,'Nam','1952','','Cử nhân','',NULL,'','',2006,'','','','','','','HOAT_DONG',NULL,'2026-11-18 06:22:36','2026-11-18 08:23:24'),
+INSERT INTO `nguoi_dung` VALUES
+(1,'01079001','Lư Văn Điền','lvdien@tdu.edu.vn','GOOGLE',NULL,NULL,'Chủ tịch',1,'Nam','1952','','Cử nhân','',NULL,'','',2006,'','','','','','','HOAT_DONG',NULL,'2026-11-18 06:22:36','2026-11-18 08:23:24'),
 (2,'01079002','Võ Minh Cân','vmcan@tdu.edu.vn','GOOGLE',NULL,NULL,'Thành viên',1,'Nam','1955','','Cử nhân','',NULL,'','',2006,'','','','','','','HOAT_DONG',NULL,'2026-11-18 06:22:36','2026-11-18 08:23:24'),
 (3,'01078001','Nguyễn Tiến Dũng','ntdung@tdu.edu.vn','GOOGLE',NULL,NULL,'Chủ tịch',2,'Nam','10/08/1966','','Tiến sĩ','Quản trị kinh doanh',NULL,'','',2006,'','','','','x','Khoa QTKD-DL','HOAT_DONG',NULL,'2026-11-18 06:22:36','2026-11-18 08:23:24'),
 (4,'01078003','Võ Khắc Thường','vkthuong@tdu.edu.vn','GOOGLE',NULL,NULL,'Phó Chủ tịch',2,'Nam','07/04/1957','Phó giáo sư','PGS-TS','Kinh tế',NULL,'','',2006,'','','','','x','Khoa QTKD-DL','HOAT_DONG',NULL,'2026-11-18 06:22:36','2026-11-18 08:23:24'),
@@ -699,8 +531,6 @@ INSERT INTO `nguoi_dung` (`id`, `ma_nhan_su`, `ho_ten`, `email`, `sso_provider`,
 (245,'01068033','Nguyễn Bá Minh Trí','nbmtri@tdu.edu.vn','GOOGLE',NULL,NULL,'Chuyên viên',26,'Nam','16/03/1984','','Thạc sĩ','Văn hóa học',2022,'','',NULL,'','','C','A','','','HOAT_DONG',NULL,'2026-11-18 06:22:49','2026-11-18 08:23:30');
 /*!40000 ALTER TABLE `nguoi_dung` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `nguoi_dung_vai_tro`
@@ -724,10 +554,10 @@ CREATE TABLE `nguoi_dung_vai_tro` (
 -- Dumping data for table `nguoi_dung_vai_tro`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `nguoi_dung_vai_tro` WRITE;
 /*!40000 ALTER TABLE `nguoi_dung_vai_tro` DISABLE KEYS */;
-INSERT INTO `nguoi_dung_vai_tro` (`nguoi_dung_id`, `vai_tro_id`, `ngay_gan`) VALUES (1,2,'2026-11-18 09:08:03'),
+INSERT INTO `nguoi_dung_vai_tro` VALUES
+(1,2,'2026-11-18 09:08:03'),
 (2,2,'2026-11-18 09:08:03'),
 (3,3,'2026-11-18 09:08:03'),
 (4,3,'2026-11-18 09:08:03'),
@@ -1055,8 +885,6 @@ INSERT INTO `nguoi_dung_vai_tro` (`nguoi_dung_id`, `vai_tro_id`, `ngay_gan`) VAL
 (245,28,'2026-11-18 09:08:09');
 /*!40000 ALTER TABLE `nguoi_dung_vai_tro` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `nhat_ky_sso`
@@ -1084,10 +912,10 @@ CREATE TABLE `nhat_ky_sso` (
 -- Dumping data for table `nhat_ky_sso`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `nhat_ky_sso` WRITE;
 /*!40000 ALTER TABLE `nhat_ky_sso` DISABLE KEYS */;
-INSERT INTO `nhat_ky_sso` (`id`, `nguoi_dung_id`, `email`, `ip_address`, `user_agent`, `thoi_gian`, `trang_thai`, `ly_do`) VALUES (4,159,'lvlinh@tdu.edu.vn',NULL,NULL,'2026-11-18 06:28:53','THANH_CONG',NULL),
+INSERT INTO `nhat_ky_sso` VALUES
+(4,159,'lvlinh@tdu.edu.vn',NULL,NULL,'2026-11-18 06:28:53','THANH_CONG',NULL),
 (5,160,'mnlong@tdu.edu.vn',NULL,NULL,'2026-11-18 06:30:43','THANH_CONG',NULL),
 (6,186,'cvdanh@tdu.edu.vn',NULL,NULL,'2026-11-18 08:06:36','THANH_CONG',NULL),
 (7,160,'mnlong@tdu.edu.vn',NULL,NULL,'2026-11-18 08:08:15','THANH_CONG',NULL),
@@ -1118,8 +946,6 @@ INSERT INTO `nhat_ky_sso` (`id`, `nguoi_dung_id`, `email`, `ip_address`, `user_a
 (32,160,'mnlong@tdu.edu.vn',NULL,NULL,'2026-12-04 08:13:49','THANH_CONG',NULL);
 /*!40000 ALTER TABLE `nhat_ky_sso` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `quyen_han`
@@ -1143,10 +969,10 @@ CREATE TABLE `quyen_han` (
 -- Dumping data for table `quyen_han`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `quyen_han` WRITE;
 /*!40000 ALTER TABLE `quyen_han` DISABLE KEYS */;
-INSERT INTO `quyen_han` (`id`, `ma_quyen`, `ten_quyen`, `module`, `nhom_chuc_nang`) VALUES (1,'gg_xem_ds','Xem danh sách kê khai giờ giảng toàn trường','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
+INSERT INTO `quyen_han` VALUES
+(1,'gg_xem_ds','Xem danh sách kê khai giờ giảng toàn trường','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
 (2,'gg_xem_chi_tiet','Xem chi tiết bảng kê giờ giảng theo giảng viên','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
 (3,'gg_them_moi','Thêm mới bản ghi giờ giảng','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
 (4,'gg_tai_mau','Tải file mẫu trống Excel chuẩn Phòng Đào tạo','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
@@ -1157,27 +983,6 @@ INSERT INTO `quyen_han` (`id`, `ma_quyen`, `ten_quyen`, `module`, `nhom_chuc_nan
 (9,'gg_export','Xuất dữ liệu bảng kê ra Excel','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
 (10,'gg_khoa_ky','Khóa / Mở khóa kỳ đối soát giờ giảng','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
 (11,'gg_duyet_dinh_chinh','Phê duyệt đề xuất điều chỉnh & Cập nhật Version mới','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
-(12,'nckh_bb_xem_ds','Xem danh sách bài báo khoa học','NGHIEN_CUU_KHOA_HOC','Bài báo'),
-(13,'nckh_bb_xem_chi_tiet','Xem chi tiết bài báo & danh sách đồng tác giả','NGHIEN_CUU_KHOA_HOC','Bài báo'),
-(14,'nckh_bb_them_moi','Thêm mới bài báo khoa học','NGHIEN_CUU_KHOA_HOC','Bài báo'),
-(15,'nckh_bb_import_excel','Nhập danh sách bài báo từ file Excel','NGHIEN_CUU_KHOA_HOC','Bài báo'),
-(16,'nckh_bb_sua','Chỉnh sửa thông tin bài báo, xếp loại & số giờ QC','NGHIEN_CUU_KHOA_HOC','Bài báo'),
-(17,'nckh_bb_xoa','Xóa bài báo khoa học','NGHIEN_CUU_KHOA_HOC','Bài báo'),
-(18,'nckh_bb_export','Xuất danh sách bài báo ra Excel','NGHIEN_CUU_KHOA_HOC','Bài báo'),
-(19,'nckh_sm_xem_ds','Xem danh sách báo cáo seminar học thuật','NGHIEN_CUU_KHOA_HOC','Seminar'),
-(20,'nckh_sm_xem_chi_tiet','Xem chi tiết chuyên đề seminar & đơn vị tổ chức','NGHIEN_CUU_KHOA_HOC','Seminar'),
-(21,'nckh_sm_them_moi','Thêm mới buổi báo cáo seminar','NGHIEN_CUU_KHOA_HOC','Seminar'),
-(22,'nckh_sm_import_excel','Nhập danh sách seminar từ file Excel','NGHIEN_CUU_KHOA_HOC','Seminar'),
-(23,'nckh_sm_sua','Chỉnh sửa nội dung, số giờ và thù lao seminar','NGHIEN_CUU_KHOA_HOC','Seminar'),
-(24,'nckh_sm_xoa','Xóa bản ghi seminar','NGHIEN_CUU_KHOA_HOC','Seminar'),
-(25,'nckh_sm_export','Xuất danh sách seminar ra Excel','NGHIEN_CUU_KHOA_HOC','Seminar'),
-(26,'nckh_dt_xem_ds','Xem danh sách đề tài NCKH, luận văn, giáo trình','NGHIEN_CUU_KHOA_HOC','Đề tài & Giáo trình'),
-(27,'nckh_dt_xem_bang_ke','Xem chi tiết biểu mẫu thống kê NCKH chuẩn','NGHIEN_CUU_KHOA_HOC','Đề tài & Giáo trình'),
-(28,'nckh_dt_them_moi','Thêm mới đề tài NCKH / biên soạn giáo trình','NGHIEN_CUU_KHOA_HOC','Đề tài & Giáo trình'),
-(29,'nckh_dt_import_excel','Nhập liệu đề tài NCKH từ file Excel','NGHIEN_CUU_KHOA_HOC','Đề tài & Giáo trình'),
-(30,'nckh_dt_sua','Cập nhật tiến độ nghiệm thu, định mức và giờ QC','NGHIEN_CUU_KHOA_HOC','Đề tài & Giáo trình'),
-(31,'nckh_dt_xoa','Xóa bản ghi đề tài NCKH','NGHIEN_CUU_KHOA_HOC','Đề tài & Giáo trình'),
-(32,'nckh_dt_export','Xuất biểu mẫu thống kê NCKH ra Excel','NGHIEN_CUU_KHOA_HOC','Đề tài & Giáo trình'),
 (33,'ctk_kt_xem_ds','Xem danh sách thù lao coi thi & chấm thi','CONG_TAC_KHAC','Khảo thí'),
 (34,'ctk_kt_them_moi','Thêm mới ca coi thi / chấm thi','CONG_TAC_KHAC','Khảo thí'),
 (35,'ctk_kt_import','Nhập dữ liệu coi thi từ file Excel','CONG_TAC_KHAC','Khảo thí'),
@@ -1236,8 +1041,6 @@ INSERT INTO `quyen_han` (`id`, `ma_quyen`, `ten_quyen`, `module`, `nhom_chuc_nan
 (88,'ht_nk_export','Xuất nhật ký hệ thống ra Excel','HE_THONG','Nhật ký hệ thống');
 /*!40000 ALTER TABLE `quyen_han` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `thanh_toan_cong_tac_khac`
@@ -1292,13 +1095,10 @@ CREATE TABLE `thanh_toan_cong_tac_khac` (
 -- Dumping data for table `thanh_toan_cong_tac_khac`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `thanh_toan_cong_tac_khac` WRITE;
 /*!40000 ALTER TABLE `thanh_toan_cong_tac_khac` DISABLE KEYS */;
 /*!40000 ALTER TABLE `thanh_toan_cong_tac_khac` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `thanh_toan_gio_giang`
@@ -1347,46 +1147,12 @@ CREATE TABLE `thanh_toan_gio_giang` (
 -- Dumping data for table `thanh_toan_gio_giang`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `thanh_toan_gio_giang` WRITE;
 /*!40000 ALTER TABLE `thanh_toan_gio_giang` DISABLE KEYS */;
-INSERT INTO `thanh_toan_gio_giang` (`id`, `dot_id`, `import_id`, `stt_file`, `ma_giang_vien`, `ho_ten`, `hoc_vi`, `don_vi`, `ma_hoc_phan`, `ten_hoc_phan`, `ma_lop_hoc_phan`, `so_tin_chi`, `so_sinh_vien`, `gio_thuc_giang`, `he_so_lop`, `he_so_ngoai_gio`, `gio_quy_chuan`, `don_gia`, `thanh_tien`, `trang_thai_duyet`, `nguoi_duyet_id`, `ghi_chu`, `created_at`, `updated_at`) VALUES (1,1,1,1,'TDU00128','Mai Nhựt Long','Thạc sĩ','Khoa Công nghệ thông tin','CNTT301','Lập trình ứng dụng Web nâng cao','24DH_CNTT01',3.0,55,45.00,1.10,1.00,49.50,120000.00,5940000.00,'DA_DUYET',1,'Đã hoàn thành giảng dạy','2026-11-19 07:40:04','2026-11-19 07:40:04');
+INSERT INTO `thanh_toan_gio_giang` VALUES
+(1,1,NULL,1,'TDU00128','Mai Nhựt Long','Thạc sĩ','Khoa Công nghệ thông tin','CNTT301','Lập trình ứng dụng Web nâng cao','24DH_CNTT01',3.0,55,45.00,1.10,1.00,49.50,120000.00,5940000.00,'DA_DUYET',1,'Đã hoàn thành giảng dạy','2026-11-19 07:40:04','2026-11-19 07:40:04');
 /*!40000 ALTER TABLE `thanh_toan_gio_giang` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
-
---
--- Temporary table structure for view `v_nckh_tong_hop`
---
-
-DROP TABLE IF EXISTS `v_nckh_tong_hop`;
-/*!50001 DROP VIEW IF EXISTS `v_nckh_tong_hop`*/;
-SET @saved_cs_client     = @@character_set_client;
-SET character_set_client = utf8mb4;
-/*!50001 CREATE VIEW `v_nckh_tong_hop` AS SELECT
- 1 AS `loai_hoat_dong`,
-  1 AS `ban_ghi_id`,
-  1 AS `dot_id`,
-  1 AS `import_id`,
-  1 AS `ma_giang_vien`,
-  1 AS `ho_ten`,
-  1 AS `hoc_vi`,
-  1 AS `don_vi`,
-  1 AS `ten_cong_trinh`,
-  1 AS `phan_loai`,
-  1 AS `gio_quy_doi`,
-  1 AS `don_gia`,
-  1 AS `thanh_tien`,
-  1 AS `file_minh_chung_url`,
-  1 AS `ten_file_minh_chung`,
-  1 AS `dung_luong_file`,
-  1 AS `ngay_upload_minh_chung`,
-  1 AS `trang_thai_duyet`,
-  1 AS `nguoi_duyet_id`,
-  1 AS `ghi_chu`,
-  1 AS `created_at` */;
-SET character_set_client = @saved_cs_client;
 
 --
 -- Temporary table structure for view `v_tong_hop_thu_lao_theo_dot`
@@ -1397,26 +1163,24 @@ DROP TABLE IF EXISTS `v_tong_hop_thu_lao_theo_dot`;
 SET @saved_cs_client     = @@character_set_client;
 SET character_set_client = utf8mb4;
 /*!50001 CREATE VIEW `v_tong_hop_thu_lao_theo_dot` AS SELECT
- 1 AS `dot_id`,
-  1 AS `ma_dot`,
-  1 AS `ten_dot`,
-  1 AS `nam_hoc`,
-  1 AS `hoc_ky`,
-  1 AS `trang_thai_dot`,
-  1 AS `ma_giang_vien`,
-  1 AS `ho_ten`,
-  1 AS `hoc_vi`,
-  1 AS `don_vi`,
-  1 AS `gio_gio_giang`,
-  1 AS `tien_gio_giang`,
-  1 AS `gio_nckh`,
-  1 AS `tien_nckh`,
-  1 AS `gio_cong_tac_khac`,
-  1 AS `tien_cong_tac_khac`,
-  1 AS `tong_gio_quy_chuan`,
-  1 AS `tong_thu_lao_truoc_thue`,
-  1 AS `thue_tncn_10_phan_tram`,
-  1 AS `thuc_nhan_sau_thue` */;
+ NULL AS `dot_id`,
+ NULL AS `ma_dot`,
+ NULL AS `ten_dot`,
+ NULL AS `nam_hoc`,
+ NULL AS `hoc_ky`,
+ NULL AS `trang_thai_dot`,
+ NULL AS `ma_giang_vien`,
+ NULL AS `ho_ten`,
+ NULL AS `hoc_vi`,
+ NULL AS `don_vi`,
+ NULL AS `gio_gio_giang`,
+ NULL AS `tien_gio_giang`,
+ NULL AS `gio_cong_tac_khac`,
+ NULL AS `tien_cong_tac_khac`,
+ NULL AS `tong_gio_quy_chuan`,
+ NULL AS `tong_thu_lao_truoc_thue`,
+ NULL AS `thue_tncn_10_phan_tram`,
+ NULL AS `thuc_nhan_sau_thue` */;
 SET character_set_client = @saved_cs_client;
 
 --
@@ -1442,10 +1206,10 @@ CREATE TABLE `vai_tro` (
 -- Dumping data for table `vai_tro`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `vai_tro` WRITE;
 /*!40000 ALTER TABLE `vai_tro` DISABLE KEYS */;
-INSERT INTO `vai_tro` (`id`, `ma_vai_tro`, `ten_vai_tro`, `mo_ta`, `mau_sac`, `created_at`) VALUES (1,'QUAN_TRI_VIEN_HE_THONG','Quản trị viên hệ thống','Quản trị viên hệ thống (Toàn quyền): Toàn quyền truy cập, quản lý và cấu hình mọi phân hệ trên hệ thống.','#dc2626','2026-11-18 09:08:00'),
+INSERT INTO `vai_tro` VALUES
+(1,'QUAN_TRI_VIEN_HE_THONG','Quản trị viên hệ thống','Quản trị viên hệ thống (Toàn quyền): Toàn quyền truy cập, quản lý và cấu hình mọi phân hệ trên hệ thống.','#dc2626','2026-11-18 09:08:00'),
 (2,'HOI_DONG_CO_VAN','Hội đồng cố vấn','Hội đồng Cố vấn cấp cao của Trường Đại học Tây Đô.','#64748b','2026-11-18 09:08:00'),
 (3,'HOI_DONG_TRUONG','Hội đồng trường','Hội đồng Trường Đại học Tây Đô.','#6366f1','2026-11-18 09:08:00'),
 (4,'BAN_GIAM_HIEU','Ban Giám hiệu','Ban Giám hiệu Trường Đại học Tây Đô - Phê duyệt tổng hợp và chỉ đạo vận hành.','#9333ea','2026-11-18 09:08:00'),
@@ -1476,8 +1240,6 @@ INSERT INTO `vai_tro` (`id`, `ma_vai_tro`, `ten_vai_tro`, `mo_ta`, `mau_sac`, `c
 (29,'MOI','Mới','Nhóm vai trò Mới trên hệ thống Thanh toán giờ giảng TDU.','#2563eb','2026-11-20 09:18:02');
 /*!40000 ALTER TABLE `vai_tro` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `vai_tro_quyen`
@@ -1500,10 +1262,10 @@ CREATE TABLE `vai_tro_quyen` (
 -- Dumping data for table `vai_tro_quyen`
 --
 
-SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `vai_tro_quyen` WRITE;
 /*!40000 ALTER TABLE `vai_tro_quyen` DISABLE KEYS */;
-INSERT INTO `vai_tro_quyen` (`vai_tro_id`, `quyen_han_id`) VALUES (1,1),
+INSERT INTO `vai_tro_quyen` VALUES
+(1,1),
 (1,2),
 (1,3),
 (1,4),
@@ -1514,27 +1276,6 @@ INSERT INTO `vai_tro_quyen` (`vai_tro_id`, `quyen_han_id`) VALUES (1,1),
 (1,9),
 (1,10),
 (1,11),
-(1,12),
-(1,13),
-(1,14),
-(1,15),
-(1,16),
-(1,17),
-(1,18),
-(1,19),
-(1,20),
-(1,21),
-(1,22),
-(1,23),
-(1,24),
-(1,25),
-(1,26),
-(1,27),
-(1,28),
-(1,29),
-(1,30),
-(1,31),
-(1,32),
 (1,33),
 (1,34),
 (1,35),
@@ -1605,27 +1346,6 @@ INSERT INTO `vai_tro_quyen` (`vai_tro_id`, `quyen_han_id`) VALUES (1,1),
 (5,64),
 (5,66),
 (5,67),
-(6,12),
-(6,13),
-(6,14),
-(6,15),
-(6,16),
-(6,17),
-(6,18),
-(6,19),
-(6,20),
-(6,21),
-(6,22),
-(6,23),
-(6,24),
-(6,25),
-(6,26),
-(6,27),
-(6,28),
-(6,29),
-(6,30),
-(6,31),
-(6,32),
 (6,64),
 (6,66),
 (6,67),
@@ -1645,27 +1365,6 @@ INSERT INTO `vai_tro_quyen` (`vai_tro_id`, `quyen_han_id`) VALUES (1,1),
 (8,9),
 (8,10),
 (8,11),
-(8,12),
-(8,13),
-(8,14),
-(8,15),
-(8,16),
-(8,17),
-(8,18),
-(8,19),
-(8,20),
-(8,21),
-(8,22),
-(8,23),
-(8,24),
-(8,25),
-(8,26),
-(8,27),
-(8,28),
-(8,29),
-(8,30),
-(8,31),
-(8,32),
 (8,33),
 (8,34),
 (8,35),
@@ -1758,27 +1457,6 @@ INSERT INTO `vai_tro_quyen` (`vai_tro_id`, `quyen_han_id`) VALUES (1,1),
 (20,9),
 (20,10),
 (20,11),
-(20,12),
-(20,13),
-(20,14),
-(20,15),
-(20,16),
-(20,17),
-(20,18),
-(20,19),
-(20,20),
-(20,21),
-(20,22),
-(20,23),
-(20,24),
-(20,25),
-(20,26),
-(20,27),
-(20,28),
-(20,29),
-(20,30),
-(20,31),
-(20,32),
 (20,33),
 (20,34),
 (20,35),
@@ -1846,27 +1524,6 @@ INSERT INTO `vai_tro_quyen` (`vai_tro_id`, `quyen_han_id`) VALUES (1,1),
 (28,9),
 (28,10),
 (28,11),
-(28,12),
-(28,13),
-(28,14),
-(28,15),
-(28,16),
-(28,17),
-(28,18),
-(28,19),
-(28,20),
-(28,21),
-(28,22),
-(28,23),
-(28,24),
-(28,25),
-(28,26),
-(28,27),
-(28,28),
-(28,29),
-(28,30),
-(28,31),
-(28,32),
 (28,63),
 (28,64),
 (28,65),
@@ -1883,27 +1540,6 @@ INSERT INTO `vai_tro_quyen` (`vai_tro_id`, `quyen_han_id`) VALUES (1,1),
 (29,9),
 (29,10),
 (29,11),
-(29,12),
-(29,13),
-(29,14),
-(29,15),
-(29,16),
-(29,17),
-(29,18),
-(29,19),
-(29,20),
-(29,21),
-(29,22),
-(29,23),
-(29,24),
-(29,25),
-(29,26),
-(29,27),
-(29,28),
-(29,29),
-(29,30),
-(29,31),
-(29,32),
 (29,63),
 (29,64),
 (29,65),
@@ -1911,40 +1547,12 @@ INSERT INTO `vai_tro_quyen` (`vai_tro_id`, `quyen_han_id`) VALUES (1,1),
 (29,67);
 /*!40000 ALTER TABLE `vai_tro_quyen` ENABLE KEYS */;
 UNLOCK TABLES;
-COMMIT;
-SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
-
---
--- Dumping events for database 'tdu_thantoan_db'
---
-
---
--- Dumping routines for database 'tdu_thantoan_db'
---
 
 --
 -- Current Database: `tdu_thantoan_db`
 --
 
 USE `tdu_thantoan_db`;
-
---
--- Final view structure for view `v_nckh_tong_hop`
---
-
-/*!50001 DROP VIEW IF EXISTS `v_nckh_tong_hop`*/;
-/*!50001 SET @saved_cs_client          = @@character_set_client */;
-/*!50001 SET @saved_cs_results         = @@character_set_results */;
-/*!50001 SET @saved_col_connection     = @@collation_connection */;
-/*!50001 SET character_set_client      = utf8mb4 */;
-/*!50001 SET character_set_results     = utf8mb4 */;
-/*!50001 SET collation_connection      = utf8mb4_general_ci */;
-/*!50001 CREATE ALGORITHM=UNDEFINED */
-/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */
-/*!50001 VIEW `v_nckh_tong_hop` AS select _utf8mb4'BAI_BAO' collate utf8mb4_unicode_ci AS `loai_hoat_dong`,`nckh_bai_bao`.`id` AS `ban_ghi_id`,`nckh_bai_bao`.`dot_id` AS `dot_id`,`nckh_bai_bao`.`import_id` AS `import_id`,`nckh_bai_bao`.`ma_giang_vien` AS `ma_giang_vien`,`nckh_bai_bao`.`ho_ten` AS `ho_ten`,`nckh_bai_bao`.`hoc_vi` AS `hoc_vi`,`nckh_bai_bao`.`don_vi` AS `don_vi`,`nckh_bai_bao`.`ten_bai_bao` AS `ten_cong_trinh`,`nckh_bai_bao`.`loai_tap_chi` AS `phan_loai`,`nckh_bai_bao`.`gio_quy_doi` AS `gio_quy_doi`,`nckh_bai_bao`.`don_gia` AS `don_gia`,`nckh_bai_bao`.`thanh_tien` AS `thanh_tien`,`nckh_bai_bao`.`file_minh_chung_url` AS `file_minh_chung_url`,`nckh_bai_bao`.`ten_file_minh_chung` AS `ten_file_minh_chung`,`nckh_bai_bao`.`dung_luong_file` AS `dung_luong_file`,`nckh_bai_bao`.`ngay_upload_minh_chung` AS `ngay_upload_minh_chung`,`nckh_bai_bao`.`trang_thai_duyet` AS `trang_thai_duyet`,`nckh_bai_bao`.`nguoi_duyet_id` AS `nguoi_duyet_id`,`nckh_bai_bao`.`ghi_chu` AS `ghi_chu`,`nckh_bai_bao`.`created_at` AS `created_at` from `nckh_bai_bao` union all select _utf8mb4'SEMINAR' collate utf8mb4_unicode_ci AS `loai_hoat_dong`,`nckh_seminar`.`id` AS `ban_ghi_id`,`nckh_seminar`.`dot_id` AS `dot_id`,`nckh_seminar`.`import_id` AS `import_id`,`nckh_seminar`.`ma_giang_vien` AS `ma_giang_vien`,`nckh_seminar`.`ho_ten` AS `ho_ten`,`nckh_seminar`.`hoc_vi` AS `hoc_vi`,`nckh_seminar`.`don_vi` AS `don_vi`,`nckh_seminar`.`ten_seminar` AS `ten_cong_trinh`,`nckh_seminar`.`cap_to_chuc` AS `phan_loai`,`nckh_seminar`.`gio_quy_doi` AS `gio_quy_doi`,`nckh_seminar`.`don_gia` AS `don_gia`,`nckh_seminar`.`thanh_tien` AS `thanh_tien`,`nckh_seminar`.`file_minh_chung_url` AS `file_minh_chung_url`,`nckh_seminar`.`ten_file_minh_chung` AS `ten_file_minh_chung`,`nckh_seminar`.`dung_luong_file` AS `dung_luong_file`,`nckh_seminar`.`ngay_upload_minh_chung` AS `ngay_upload_minh_chung`,`nckh_seminar`.`trang_thai_duyet` AS `trang_thai_duyet`,`nckh_seminar`.`nguoi_duyet_id` AS `nguoi_duyet_id`,`nckh_seminar`.`ghi_chu` AS `ghi_chu`,`nckh_seminar`.`created_at` AS `created_at` from `nckh_seminar` union all select _utf8mb4'DE_TAI' collate utf8mb4_unicode_ci AS `loai_hoat_dong`,`nckh_de_tai`.`id` AS `ban_ghi_id`,`nckh_de_tai`.`dot_id` AS `dot_id`,`nckh_de_tai`.`import_id` AS `import_id`,`nckh_de_tai`.`ma_giang_vien` AS `ma_giang_vien`,`nckh_de_tai`.`ho_ten` AS `ho_ten`,`nckh_de_tai`.`hoc_vi` AS `hoc_vi`,`nckh_de_tai`.`don_vi` AS `don_vi`,`nckh_de_tai`.`ten_de_tai` AS `ten_cong_trinh`,concat(`nckh_de_tai`.`cap_de_tai`,' - ',`nckh_de_tai`.`vai_tro_de_tai`) AS `phan_loai`,`nckh_de_tai`.`gio_quy_doi` AS `gio_quy_doi`,`nckh_de_tai`.`don_gia` AS `don_gia`,`nckh_de_tai`.`thanh_tien` AS `thanh_tien`,`nckh_de_tai`.`file_minh_chung_url` AS `file_minh_chung_url`,`nckh_de_tai`.`ten_file_minh_chung` AS `ten_file_minh_chung`,`nckh_de_tai`.`dung_luong_file` AS `dung_luong_file`,`nckh_de_tai`.`ngay_upload_minh_chung` AS `ngay_upload_minh_chung`,`nckh_de_tai`.`trang_thai_duyet` AS `trang_thai_duyet`,`nckh_de_tai`.`nguoi_duyet_id` AS `nguoi_duyet_id`,`nckh_de_tai`.`ghi_chu` AS `ghi_chu`,`nckh_de_tai`.`created_at` AS `created_at` from `nckh_de_tai` */;
-/*!50001 SET character_set_client      = @saved_cs_client */;
-/*!50001 SET character_set_results     = @saved_cs_results */;
-/*!50001 SET collation_connection      = @saved_col_connection */;
 
 --
 -- Final view structure for view `v_tong_hop_thu_lao_theo_dot`
@@ -1956,10 +1564,10 @@ USE `tdu_thantoan_db`;
 /*!50001 SET @saved_col_connection     = @@collation_connection */;
 /*!50001 SET character_set_client      = utf8mb4 */;
 /*!50001 SET character_set_results     = utf8mb4 */;
-/*!50001 SET collation_connection      = utf8mb4_unicode_ci */;
+/*!50001 SET collation_connection      = utf8mb4_general_ci */;
 /*!50001 CREATE ALGORITHM=UNDEFINED */
 /*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */
-/*!50001 VIEW `v_tong_hop_thu_lao_theo_dot` AS select `d`.`id` AS `dot_id`,`d`.`ma_dot` AS `ma_dot`,`d`.`ten_dot` AS `ten_dot`,`d`.`nam_hoc` AS `nam_hoc`,`d`.`hoc_ky` AS `hoc_ky`,`d`.`trang_thai` AS `trang_thai_dot`,`sub`.`ma_giang_vien` AS `ma_giang_vien`,`sub`.`ho_ten` AS `ho_ten`,`sub`.`hoc_vi` AS `hoc_vi`,`sub`.`don_vi` AS `don_vi`,`sub`.`gio_gio_giang` AS `gio_gio_giang`,`sub`.`tien_gio_giang` AS `tien_gio_giang`,`sub`.`gio_nckh` AS `gio_nckh`,`sub`.`tien_nckh` AS `tien_nckh`,`sub`.`gio_cong_tac_khac` AS `gio_cong_tac_khac`,`sub`.`tien_cong_tac_khac` AS `tien_cong_tac_khac`,`sub`.`gio_gio_giang` + `sub`.`gio_nckh` + `sub`.`gio_cong_tac_khac` AS `tong_gio_quy_chuan`,`sub`.`tien_gio_giang` + `sub`.`tien_nckh` + `sub`.`tien_cong_tac_khac` AS `tong_thu_lao_truoc_thue`,round((`sub`.`tien_gio_giang` + `sub`.`tien_nckh` + `sub`.`tien_cong_tac_khac`) * 0.10,0) AS `thue_tncn_10_phan_tram`,`sub`.`tien_gio_giang` + `sub`.`tien_nckh` + `sub`.`tien_cong_tac_khac` - round((`sub`.`tien_gio_giang` + `sub`.`tien_nckh` + `sub`.`tien_cong_tac_khac`) * 0.10,0) AS `thuc_nhan_sau_thue` from (`dot_thanh_toan` `d` join (select `t`.`dot_id` AS `dot_id`,`t`.`ma_giang_vien` AS `ma_giang_vien`,max(`t`.`ho_ten`) AS `ho_ten`,max(`t`.`hoc_vi`) AS `hoc_vi`,max(`t`.`don_vi`) AS `don_vi`,sum(case when `t`.`khoi` = 'GIO_GIANG' then `t`.`gio_qc` else 0 end) AS `gio_gio_giang`,sum(case when `t`.`khoi` = 'GIO_GIANG' then `t`.`tien` else 0 end) AS `tien_gio_giang`,sum(case when `t`.`khoi` = 'NCKH' then `t`.`gio_qc` else 0 end) AS `gio_nckh`,sum(case when `t`.`khoi` = 'NCKH' then `t`.`tien` else 0 end) AS `tien_nckh`,sum(case when `t`.`khoi` = 'CONG_TAC_KHAC' then `t`.`gio_qc` else 0 end) AS `gio_cong_tac_khac`,sum(case when `t`.`khoi` = 'CONG_TAC_KHAC' then `t`.`tien` else 0 end) AS `tien_cong_tac_khac` from (select `thanh_toan_gio_giang`.`dot_id` AS `dot_id`,`thanh_toan_gio_giang`.`ma_giang_vien` AS `ma_giang_vien`,`thanh_toan_gio_giang`.`ho_ten` AS `ho_ten`,`thanh_toan_gio_giang`.`hoc_vi` AS `hoc_vi`,`thanh_toan_gio_giang`.`don_vi` AS `don_vi`,'GIO_GIANG' AS `khoi`,`thanh_toan_gio_giang`.`gio_quy_chuan` AS `gio_qc`,`thanh_toan_gio_giang`.`thanh_tien` AS `tien` from `thanh_toan_gio_giang` where `thanh_toan_gio_giang`.`trang_thai_duyet` = 'DA_DUYET' union all select `v_nckh_tong_hop`.`dot_id` AS `dot_id`,`v_nckh_tong_hop`.`ma_giang_vien` AS `ma_giang_vien`,`v_nckh_tong_hop`.`ho_ten` AS `ho_ten`,`v_nckh_tong_hop`.`hoc_vi` AS `hoc_vi`,`v_nckh_tong_hop`.`don_vi` AS `don_vi`,'NCKH' AS `khoi`,`v_nckh_tong_hop`.`gio_quy_doi` AS `gio_qc`,`v_nckh_tong_hop`.`thanh_tien` AS `tien` from `v_nckh_tong_hop` where `v_nckh_tong_hop`.`trang_thai_duyet` = 'DA_DUYET' union all select `thanh_toan_cong_tac_khac`.`dot_id` AS `dot_id`,`thanh_toan_cong_tac_khac`.`ma_giang_vien` AS `ma_giang_vien`,`thanh_toan_cong_tac_khac`.`ho_ten` AS `ho_ten`,`thanh_toan_cong_tac_khac`.`hoc_vi` AS `hoc_vi`,`thanh_toan_cong_tac_khac`.`don_vi` AS `don_vi`,'CONG_TAC_KHAC' AS `khoi`,`thanh_toan_cong_tac_khac`.`gio_quy_chuan` AS `gio_qc`,`thanh_toan_cong_tac_khac`.`thanh_tien` AS `tien` from `thanh_toan_cong_tac_khac` where `thanh_toan_cong_tac_khac`.`trang_thai_duyet` = 'DA_DUYET') `t` group by `t`.`dot_id`,`t`.`ma_giang_vien`) `sub` on(`d`.`id` = `sub`.`dot_id`)) */;
+/*!50001 VIEW `v_tong_hop_thu_lao_theo_dot` AS select `d`.`id` AS `dot_id`,`d`.`ma_dot` AS `ma_dot`,`d`.`ten_dot` AS `ten_dot`,`d`.`nam_hoc` AS `nam_hoc`,`d`.`hoc_ky` AS `hoc_ky`,`d`.`trang_thai` AS `trang_thai_dot`,`sub`.`ma_giang_vien` AS `ma_giang_vien`,`sub`.`ho_ten` AS `ho_ten`,`sub`.`hoc_vi` AS `hoc_vi`,`sub`.`don_vi` AS `don_vi`,`sub`.`gio_gio_giang` AS `gio_gio_giang`,`sub`.`tien_gio_giang` AS `tien_gio_giang`,`sub`.`gio_cong_tac_khac` AS `gio_cong_tac_khac`,`sub`.`tien_cong_tac_khac` AS `tien_cong_tac_khac`,`sub`.`gio_gio_giang` + `sub`.`gio_cong_tac_khac` AS `tong_gio_quy_chuan`,`sub`.`tien_gio_giang` + `sub`.`tien_cong_tac_khac` AS `tong_thu_lao_truoc_thue`,round((`sub`.`tien_gio_giang` + `sub`.`tien_cong_tac_khac`) * 0.10,0) AS `thue_tncn_10_phan_tram`,`sub`.`tien_gio_giang` + `sub`.`tien_cong_tac_khac` - round((`sub`.`tien_gio_giang` + `sub`.`tien_cong_tac_khac`) * 0.10,0) AS `thuc_nhan_sau_thue` from (`dot_thanh_toan` `d` join (select `t`.`dot_id` AS `dot_id`,`t`.`ma_giang_vien` AS `ma_giang_vien`,max(`t`.`ho_ten`) AS `ho_ten`,max(`t`.`hoc_vi`) AS `hoc_vi`,max(`t`.`don_vi`) AS `don_vi`,sum(case when `t`.`khoi` = 'GIO_GIANG' then `t`.`gio_qc` else 0 end) AS `gio_gio_giang`,sum(case when `t`.`khoi` = 'GIO_GIANG' then `t`.`tien` else 0 end) AS `tien_gio_giang`,sum(case when `t`.`khoi` = 'CONG_TAC_KHAC' then `t`.`gio_qc` else 0 end) AS `gio_cong_tac_khac`,sum(case when `t`.`khoi` = 'CONG_TAC_KHAC' then `t`.`tien` else 0 end) AS `tien_cong_tac_khac` from (select `thanh_toan_gio_giang`.`dot_id` AS `dot_id`,`thanh_toan_gio_giang`.`ma_giang_vien` AS `ma_giang_vien`,`thanh_toan_gio_giang`.`ho_ten` AS `ho_ten`,`thanh_toan_gio_giang`.`hoc_vi` AS `hoc_vi`,`thanh_toan_gio_giang`.`don_vi` AS `don_vi`,'GIO_GIANG' AS `khoi`,`thanh_toan_gio_giang`.`gio_quy_chuan` AS `gio_qc`,`thanh_toan_gio_giang`.`thanh_tien` AS `tien` from `thanh_toan_gio_giang` where `thanh_toan_gio_giang`.`trang_thai_duyet` = 'DA_DUYET' union all select `thanh_toan_cong_tac_khac`.`dot_id` AS `dot_id`,`thanh_toan_cong_tac_khac`.`ma_giang_vien` AS `ma_giang_vien`,`thanh_toan_cong_tac_khac`.`ho_ten` AS `ho_ten`,`thanh_toan_cong_tac_khac`.`hoc_vi` AS `hoc_vi`,`thanh_toan_cong_tac_khac`.`don_vi` AS `don_vi`,'CONG_TAC_KHAC' AS `khoi`,`thanh_toan_cong_tac_khac`.`gio_quy_chuan` AS `gio_qc`,`thanh_toan_cong_tac_khac`.`thanh_tien` AS `tien` from `thanh_toan_cong_tac_khac` where `thanh_toan_cong_tac_khac`.`trang_thai_duyet` = 'DA_DUYET') `t` group by `t`.`dot_id`,`t`.`ma_giang_vien`) `sub` on(`d`.`id` = `sub`.`dot_id`)) */;
 /*!50001 SET character_set_client      = @saved_cs_client */;
 /*!50001 SET character_set_results     = @saved_cs_results */;
 /*!50001 SET collation_connection      = @saved_col_connection */;
@@ -1971,6 +1579,6 @@ USE `tdu_thantoan_db`;
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
-/*M!100616 SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY */;
+/*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
--- Dump completed on 2026-12-04 17:00:09
+-- Dump completed on 2026-12-06 21:57:34

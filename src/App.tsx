@@ -347,56 +347,6 @@ export default function App() {
     )
   );
 
-  // Sync NCKH data from MySQL DB API
-  const fetchNckhFromDb = useCallback(async () => {
-    try {
-      const res = await fetch('/api/nckh');
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        const dbRecords: TeachingRecord[] = json.data.map((row: any) => ({
-          id: `nckh-${(row.loai_hoat_dong || 'bb').toLowerCase()}-${row.ban_ghi_id}`,
-          tt: row.ban_ghi_id,
-          maGV: row.ma_giang_vien,
-          hoTen: row.ho_ten,
-          ngaySinh: '01/01/1980',
-          soCCCD: '',
-          hocHamHocVi: row.hoc_vi || 'ThS',
-          khoaBoMon: row.don_vi || 'Trường Đại học Tây Đô',
-          phongBanQuanLy: 'nckh',
-          loaiHoatDong:
-            row.loai_hoat_dong === 'BAI_BAO'
-              ? 'Bài báo khoa học'
-              : row.loai_hoat_dong === 'SEMINAR'
-              ? 'Báo cáo Seminar'
-              : 'Đề tài NCKH',
-          tenHocPhan: row.ten_cong_trinh,
-          maLopHocPhan: `NCKH_${row.ban_ghi_id}`,
-          noiDungNCKH: row.ten_cong_trinh,
-          theLoaiNCKH: row.phan_loai,
-          soGioQCNCKH: Number(row.gio_quy_doi) || 0,
-          tongTietQC: Number(row.gio_quy_doi) || 0,
-          donGiaTiet: Number(row.don_gia) || 180000,
-          tongTienThuLao: Number(row.thanh_tien) || Number(row.gio_quy_doi) * Number(row.don_gia),
-          thueTNCN: Math.round((Number(row.thanh_tien) || 0) * 0.1),
-          thucNhan: Math.round((Number(row.thanh_tien) || 0) * 0.9),
-          trangThai: 'da_so_hoa',
-          dotThanhToan: currentPeriodName,
-          fileMinhChungUrl: row.file_minh_chung_url,
-          tenFileMinhChung: row.ten_file_minh_chung,
-          dungLuongFile: row.dung_luong_file,
-          ngayUploadMinhChung: row.ngay_upload_minh_chung,
-        }));
-
-        setTeachingList((prev) => {
-          const nonNckh = prev.filter((r) => r.phongBanQuanLy !== 'nckh');
-          return [...nonNckh, ...dbRecords];
-        });
-      }
-    } catch (err) {
-      console.warn('Chưa thể kết nối API /api/nckh (chế độ offline mock):', err);
-    }
-  }, [currentPeriodName]);
-
   // Sync Other Duties data from MySQL DB API (thanh_toan_cong_tac_khac)
   const fetchOtherDutiesFromDb = useCallback(async () => {
     try {
@@ -459,9 +409,8 @@ export default function App() {
   }, [currentPeriodName]);
 
   useEffect(() => {
-    fetchNckhFromDb();
     fetchOtherDutiesFromDb();
-  }, [fetchNckhFromDb, fetchOtherDutiesFromDb]);
+  }, [fetchOtherDutiesFromDb]);
 
   // Đồng bộ phân quyền từ MySQL Database qua API /api/roles
   useEffect(() => {
@@ -879,8 +828,8 @@ export default function App() {
       );
       if (!isAnyOtherDuty) return false;
       if (otherDutiesTab === 'khoa_quan_ly') {
-        if (item.phongBanQuanLy === 'do_an') return true;
-        return item.phongBanQuanLy === 'cong_tac_khac' && !isExamCode && !isAdmissionCode && !isAdvisorCode;
+        if (item.phongBanQuanLy === 'do_an' || item.phongBanQuanLy === 'co_van_hoc_tap') return true;
+        return item.phongBanQuanLy === 'cong_tac_khac' && !isExamCode && !isAdmissionCode;
       }
       return true;
     }
@@ -976,7 +925,7 @@ export default function App() {
       }
       return true;
     });
-  }, [teachingList, selectedDepartment, filters, columnFilters]);
+  }, [teachingList, selectedDepartment, otherDutiesTab, nckhTab, filters, columnFilters]);
 
   // Compute summary stats
   const totalQCHours = useMemo(() => {
@@ -1111,17 +1060,7 @@ export default function App() {
       ...record,
       dotThanhToan: record.dotThanhToan || currentPeriod?.name || 'Học kỳ 1 2026-2027',
     };
-    if (withPeriod.phongBanQuanLy === 'nckh') {
-      try {
-        await fetch('/api/nckh/batch-import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ records: [withPeriod] }),
-        });
-      } catch (err) {
-        console.warn('Lỗi lưu NCKH đơn lẻ lên DB:', err);
-      }
-    } else if (isOtherDutyDept(withPeriod.phongBanQuanLy)) {
+    if (isOtherDutyDept(withPeriod.phongBanQuanLy)) {
       try {
         const res = await fetch('/api/other-duties/batch-import', {
           method: 'POST',
@@ -1132,6 +1071,7 @@ export default function App() {
             replace: false,
             records: [withPeriod],
             file_name: 'Nhap_Thu_Cong_Cong_Tac_Khac',
+            dot_name: currentPeriodName,
             importer_email: currentAccount?.email,
           }),
         });
@@ -1199,17 +1139,7 @@ export default function App() {
     }
 
     const maGV = target.maGV;
-    if (selectedDepartment === 'nckh' && maGV) {
-      try {
-        const deleteUrl =
-          nckhTab !== 'all'
-            ? `/api/nckh/lecturer/${maGV}?category=${nckhTab}`
-            : `/api/nckh/lecturer/${maGV}`;
-        await fetch(deleteUrl, { method: 'DELETE' });
-      } catch (err) {
-        console.warn('Lỗi khi xóa dữ liệu NCKH của GV trên DB:', err);
-      }
-    } else if ((isOtherDutyDept(selectedDepartment) || isOtherDutyDept(target.phongBanQuanLy)) && maGV) {
+    if ((isOtherDutyDept(selectedDepartment) || isOtherDutyDept(target.phongBanQuanLy)) && maGV) {
       try {
         const deptForDelete = isOtherDutyDept(selectedDepartment) ? selectedDepartment : target.phongBanQuanLy;
         await fetch(
@@ -1364,14 +1294,7 @@ export default function App() {
         return;
       }
 
-      if (selectedDepartment === 'nckh') {
-        try {
-          const clearUrl = nckhTab !== 'all' ? `/api/nckh/clear?category=${nckhTab}` : '/api/nckh/clear';
-          await fetch(clearUrl, { method: 'DELETE' });
-        } catch (err) {
-          console.warn('Lỗi khi xóa bảng NCKH DB:', err);
-        }
-      } else if (isOtherDutyDept(selectedDepartment)) {
+      if (isOtherDutyDept(selectedDepartment)) {
         try {
           await fetch(`/api/other-duties/clear?department=${selectedDepartment}&subgroup=${otherDutiesTab}`, {
             method: 'DELETE',
@@ -1441,24 +1364,11 @@ export default function App() {
 
   const handleImportTeaching = async (
     records: TeachingRecord[],
-    isAppend: boolean
+    isAppend: boolean,
+    fileName?: string
   ): Promise<{ success: boolean; inserted?: number; message?: string }> => {
     const hasOtherDutyRecords = records.some((r) => isOtherDutyDept(r.phongBanQuanLy));
-    if (selectedDepartment === 'nckh') {
-      try {
-        if (!isAppend) {
-          const clearUrl = nckhTab !== 'all' ? `/api/nckh/clear?category=${nckhTab}` : '/api/nckh/clear';
-          await fetch(clearUrl, { method: 'DELETE' });
-        }
-        await fetch('/api/nckh/batch-import', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ records, nckh_tab: nckhTab }),
-        });
-      } catch (err) {
-        console.warn('Lỗi đồng bộ DB NCKH khi import:', err);
-      }
-    } else if (isOtherDutyDept(selectedDepartment) || hasOtherDutyRecords) {
+    if (isOtherDutyDept(selectedDepartment) || hasOtherDutyRecords) {
       try {
         const res = await fetch('/api/other-duties/batch-import', {
           method: 'POST',
@@ -1468,12 +1378,13 @@ export default function App() {
             subgroup: otherDutiesTab,
             replace: !isAppend,
             records,
-            file_name: `Import_${selectedDepartment}.xlsx`,
+            file_name: fileName || `Import_${selectedDepartment}.xlsx`,
+            dot_name: currentPeriodName,
             importer_email: currentAccount?.email,
           }),
         });
-        const json = await res.json();
-        if (json.success) {
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.success) {
           await fetchOtherDutiesFromDb();
           return {
             success: true,
@@ -1481,9 +1392,16 @@ export default function App() {
             message: json.message,
           };
         }
-        return { success: false, message: json.message || 'Lỗi lưu dữ liệu vào MySQL' };
-      } catch (err) {
-        console.warn('Lỗi đồng bộ DB Công tác khác khi import:', err);
+        return {
+          success: false,
+          message: json.message || `Lỗi lưu dữ liệu vào MySQL (HTTP ${res.status})`,
+        };
+      } catch (err: any) {
+        console.warn('Lỗi kết nối DB Công tác khác khi import:', err);
+        return {
+          success: false,
+          message: `Không thể kết nối máy chủ Backend/MySQL để lưu dữ liệu (${err?.message || 'Network error'}).`,
+        };
       }
     }
 

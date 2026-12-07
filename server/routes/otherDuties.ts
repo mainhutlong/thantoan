@@ -36,9 +36,9 @@ function buildScopeCondition(department?: string, subgroup?: string): { sql: str
     return { sql: `phong_ban_quan_ly = 'do_an'`, isFullClear: false };
   }
   if (dept === 'cong_tac_khac' && sub === 'khoa_quan_ly') {
-    const excludeCodes = [...EXAM_CODES, ...ADMISSION_CODES, ...ADVISOR_CODES].map((c) => `'${c}'`).join(',');
+    const excludeCodes = [...EXAM_CODES, ...ADMISSION_CODES].map((c) => `'${c}'`).join(',');
     return {
-      sql: `(phong_ban_quan_ly = 'do_an' OR (phong_ban_quan_ly = 'cong_tac_khac' AND ma_cong_viec NOT IN (${excludeCodes})))`,
+      sql: `(phong_ban_quan_ly IN ('do_an', 'co_van_hoc_tap') OR (phong_ban_quan_ly = 'cong_tac_khac' AND ma_cong_viec NOT IN (${excludeCodes})))`,
       isFullClear: false,
     };
   }
@@ -77,17 +77,27 @@ function resolveDutyCode(r: any, catalogMap: Map<string, any>): string {
   return firstKey || 'HDTT';
 }
 
-async function resolveActiveDotId(conn: any, requestedDotId?: number): Promise<number> {
+async function resolveActiveDotId(conn: any, requestedDotId?: number, dotName?: string): Promise<number> {
   if (requestedDotId) {
     const [found]: any = await conn.query('SELECT id FROM dot_thanh_toan WHERE id = ? LIMIT 1', [requestedDotId]);
     if (found && found.length > 0) return Number(found[0].id);
+  }
+  if (dotName) {
+    const cleanName = String(dotName).trim();
+    if (cleanName) {
+      const [byName]: any = await conn.query(
+        'SELECT id FROM dot_thanh_toan WHERE LOWER(ten_dot) LIKE ? ORDER BY id ASC LIMIT 1',
+        [`%${cleanName.toLowerCase()}%`]
+      );
+      if (byName && byName.length > 0) return Number(byName[0].id);
+    }
   }
   const [rows]: any = await conn.query('SELECT id FROM dot_thanh_toan ORDER BY id ASC LIMIT 1');
   if (rows && rows.length > 0) return Number(rows[0].id);
 
   const [ins]: any = await conn.query(
     `INSERT INTO dot_thanh_toan (ma_dot, ten_dot, nam_hoc, hoc_ky, loai_dot, trang_thai)
-     VALUES ('DOT1_2026_2027_HK1', 'Đợt 1 - Học kỳ 1 (2026 - 2027)', '2026 - 2027', 1, 'CHINH_THUC', 'DANG_NHAP_LIEU')`
+     VALUES ('DOT1_2026_2027_HK1', 'Đợt 1 - Học kỳ 1 (2026 - 2027)', '2026 - 2027', 'Học kỳ 1', 'DOT_1', 'DANG_DOI_SOAT')`
   );
   return Number(ins.insertId);
 }
@@ -136,6 +146,7 @@ router.post('/batch-import', async (req, res) => {
   try {
     const {
       dot_id,
+      dot_name,
       department = 'cong_tac_khac',
       subgroup = 'tong_quat',
       replace = false,
@@ -150,17 +161,17 @@ router.post('/batch-import', async (req, res) => {
 
     await conn.beginTransaction();
 
-    const activeDotId = await resolveActiveDotId(conn, Number(dot_id) || undefined);
+    const activeDotId = await resolveActiveDotId(conn, Number(dot_id) || undefined, dot_name);
 
-    // Nếu ở chế độ thay thế (không phải nhập bổ sung), xóa dữ liệu cũ thuộc phạm vi đang chọn
+    // Nếu ở chế độ thay thế (không phải nhập bổ sung), xóa dữ liệu cũ thuộc phạm vi và đợt đang chọn
     if (replace) {
       const scope = buildScopeCondition(department, subgroup);
-      await conn.query(`DELETE FROM thanh_toan_cong_tac_khac WHERE ${scope.sql}`);
+      await conn.query(`DELETE FROM thanh_toan_cong_tac_khac WHERE dot_id = ? AND (${scope.sql})`, [activeDotId]);
     }
 
-    // Nạp danh mục Mã CV dùng chung để đảm bảo khóa ngoại chính xác
+    // Nạp danh mục Mã CV dùng chung (gồm cả kieu_tinh & don_vi_quan_ly) để đảm bảo khóa ngoại chính xác
     const [dmRows]: any = await conn.query(
-      'SELECT ma_cong_viec, ten_cong_viec, don_vi_tinh, CAST(dinh_muc_gio_qc AS DOUBLE) AS he_so FROM dm_cong_tac_khac'
+      'SELECT ma_cong_viec, ten_cong_viec, don_vi_tinh, CAST(dinh_muc_gio_qc AS DOUBLE) AS he_so, kieu_tinh, don_vi_quan_ly FROM dm_cong_tac_khac'
     );
     const catalogMap = new Map<string, any>(
       (dmRows || []).map((row: any) => [String(row.ma_cong_viec).trim().toUpperCase(), row])
@@ -205,7 +216,14 @@ router.post('/batch-import', async (req, res) => {
       const maCV = resolveDutyCode(r, catalogMap);
       const dm = catalogMap.get(maCV);
 
-      const phongBan = String(r.phongBanQuanLy || department || 'cong_tac_khac').trim();
+      const phongBan =
+        maCV === 'CVHT'
+          ? 'co_van_hoc_tap'
+          : EXAM_CODES.includes(maCV)
+          ? 'khao_thi'
+          : ADMISSION_CODES.includes(maCV)
+          ? 'tuyen_sinh'
+          : String(r.phongBanQuanLy || department || 'cong_tac_khac').trim();
       const sttFile = Number(r.tt) || i + 1;
       const maGV = String(r.maGV || '').trim();
       const hoTen = String(r.hoTen || '').trim();

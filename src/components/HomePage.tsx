@@ -48,9 +48,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         ? 'Coi thi, chấm bài, ra đề'
         : scope.isTuyenSinh
         ? 'Công tác tuyển sinh'
-        : scope.isCVHT
-        ? 'Cố vấn học tập'
-        : scope.isChuyenVienKhoa
+        : scope.isChuyenVienKhoa || scope.isCVHT
         ? 'Công tác khác (Khoa quản lý)'
         : 'Công tác khác',
       icon: IconNgoaiGio,

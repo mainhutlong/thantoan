@@ -207,18 +207,18 @@ export const resolveEffectiveUserScope = (
       roleType === 'lecturer');
 
   const canViewThanhToanGioGiang = isSuperAdmin || isTaiChinh || isDaoTao;
-  const canViewNCKH = isSuperAdmin || isTaiChinh || isQLKH;
+  const canViewNCKH = false;
   const canViewOtherTongQuat = isSuperAdmin || isTaiChinh;
   const canViewOtherKhaoThi = isSuperAdmin || isTaiChinh || isKhaoThi;
   const canViewOtherTuyenSinh = isSuperAdmin || isTaiChinh || isTuyenSinh;
-  const canViewOtherCVHT = isSuperAdmin || isTaiChinh || isCVHT;
-  const canViewOtherKhoaQuanLy = isSuperAdmin || isTaiChinh || isChuyenVienKhoa;
+  // Cố vấn học tập đã được gom chung vào Khoa quản lý
+  const canViewOtherCVHT = false;
+  const canViewOtherKhoaQuanLy = isSuperAdmin || isTaiChinh || isChuyenVienKhoa || isCVHT;
 
   const canViewCongTacKhacGroup =
     canViewOtherTongQuat ||
     canViewOtherKhaoThi ||
     canViewOtherTuyenSinh ||
-    canViewOtherCVHT ||
     canViewOtherKhoaQuanLy;
 
   const canViewDanhMucGroup =
@@ -238,25 +238,19 @@ export const resolveEffectiveUserScope = (
   if (isDaoTao) {
     defaultSidebarItem = 'ke_khai_upload';
     defaultDepartment = 'dao_tao';
-  } else if (isQLKH) {
-    defaultSidebarItem = 'ke_khai_upload';
-    defaultDepartment = 'nckh';
   } else if (isKhaoThi) {
     defaultSidebarItem = 'ke_khai_upload';
     defaultDepartment = 'khao_thi';
   } else if (isTuyenSinh) {
     defaultSidebarItem = 'ke_khai_upload';
     defaultDepartment = 'tuyen_sinh';
-  } else if (isCVHT) {
-    defaultSidebarItem = 'ke_khai_upload';
-    defaultDepartment = 'co_van_hoc_tap';
-  } else if (isChuyenVienKhoa) {
+  } else if (isChuyenVienKhoa || isCVHT) {
     defaultSidebarItem = 'ke_khai_upload';
     defaultDepartment = 'cong_tac_khac';
     defaultOtherDutiesTab = 'khoa_quan_ly';
   } else if (isTaiChinh) {
     defaultSidebarItem = 'tong_thanh_toan';
-  } else if (isGiangVien) {
+  } else if (isGiangVien || isQLKH) {
     defaultSidebarItem = 'tra_cuu_giang_vien';
   }
 

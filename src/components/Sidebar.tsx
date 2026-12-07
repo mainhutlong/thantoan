@@ -82,7 +82,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     canViewOtherTongQuat,
     canViewOtherKhaoThi,
     canViewOtherTuyenSinh,
-    canViewOtherCVHT,
     canViewOtherKhoaQuanLy,
   ].filter(Boolean).length;
 
@@ -422,22 +421,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             </button>
                           )}
 
-                          {canViewOtherCVHT && (
-                            <button
-                              onClick={() => handleItemClick('ke_khai_upload', 'co_van_hoc_tap')}
-                              className={`w-full text-left px-2 py-1 rounded text-[11.5px] transition-colors flex items-center gap-1.5 cursor-pointer ${
-                                isItemActive('ke_khai_upload', 'co_van_hoc_tap')
-                                  ? 'bg-teal-100/90 text-teal-900 font-bold'
-                                  : 'text-slate-600 hover:bg-slate-100 hover:text-teal-700 font-medium'
-                              }`}
-                            >
-                              <span className="w-1.5 h-1.5 rounded-full bg-teal-500 shrink-0"></span>
-                              <span className="truncate">
-                                {visibleOtherSubmenuCount > 1 ? '4. Cố vấn học tập' : 'Cố vấn học tập'}
-                              </span>
-                            </button>
-                          )}
-
                           {canViewOtherKhoaQuanLy && (
                             <button
                               onClick={() => {
@@ -445,14 +428,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 handleItemClick('ke_khai_upload', 'cong_tac_khac');
                               }}
                               className={`w-full text-left px-2 py-1 rounded text-[11.5px] transition-colors flex items-center gap-1.5 cursor-pointer ${
-                                isItemActive('ke_khai_upload', 'cong_tac_khac') && otherDutiesTab === 'khoa_quan_ly'
+                                (isItemActive('ke_khai_upload', 'cong_tac_khac') && otherDutiesTab === 'khoa_quan_ly') ||
+                                isItemActive('ke_khai_upload', 'co_van_hoc_tap')
                                   ? 'bg-emerald-100/90 text-emerald-900 font-bold'
                                   : 'text-slate-600 hover:bg-slate-100 hover:text-emerald-700 font-medium'
                               }`}
+                              title="Công tác Khoa quản lý (Đồ án, Thực tập, Cố vấn học tập, PTN, ĐBCL...)"
                             >
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
                               <span className="truncate">
-                                {visibleOtherSubmenuCount > 1 ? '5. Khoa quản lý' : 'Khoa quản lý'}
+                                {visibleOtherSubmenuCount > 1 ? '4. Khoa quản lý' : 'Khoa quản lý'}
                               </span>
                             </button>
                           )}

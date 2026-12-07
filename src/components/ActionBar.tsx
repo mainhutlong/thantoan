@@ -116,10 +116,17 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           templateName: 'CVHT',
         };
       case 'cong_tac_khac':
+        if (otherDutiesTab === 'khoa_quan_ly') {
+          return {
+            title: 'Khoa quản lý (Thực tập, Đồ án, KLTN, Cố vấn học tập, PTN, Dự giờ, Hội giảng)',
+            badge: 'Khoa quản lý',
+            templateName: 'Khoa quản lý',
+          };
+        }
         return {
-          title: 'Công tác kiêm nhiệm & ĐBCL (Quản lý PTN, Dự giờ, Hội giảng, Tổ ĐBCL Khoa & Trường, Kiểm định)',
-          badge: 'Kiêm nhiệm & ĐBCL',
-          templateName: 'Kiêm nhiệm & ĐBCL',
+          title: 'Tổng hợp toàn bộ Công tác khác (Khảo thí, Tuyển sinh, Khoa quản lý & CVHT)',
+          badge: 'Công tác khác (Tổng quát)',
+          templateName: 'Công tác khác',
         };
       default:
         return {
