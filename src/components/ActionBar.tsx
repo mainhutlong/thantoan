@@ -35,7 +35,7 @@ interface ActionBarProps {
   onClearData: () => void;
   selectedDepartment: DepartmentUnit;
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
-  otherDutiesTab?: 'tong_quat' | 'khoa_quan_ly';
+  otherDutiesTab?: 'tong_quan' | 'mau_import';
   templateFacultyLabel?: string;
 }
 
@@ -58,7 +58,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   onClearData,
   selectedDepartment,
   nckhTab = 'all',
-  otherDutiesTab = 'tong_quat',
+  otherDutiesTab = 'tong_quan',
   templateFacultyLabel = 'all',
 }) => {
   const totalPages = Math.max(1, Math.ceil(totalRecords / pageSize));
@@ -116,16 +116,16 @@ export const ActionBar: React.FC<ActionBarProps> = ({
           templateName: 'CVHT',
         };
       case 'cong_tac_khac':
-        if (otherDutiesTab === 'khoa_quan_ly') {
+        if (otherDutiesTab === 'mau_import') {
           return {
-            title: 'Khoa quản lý (Thực tập, Đồ án, KLTN, Cố vấn học tập, PTN, Dự giờ, Hội giảng)',
-            badge: 'Khoa quản lý',
-            templateName: 'Khoa quản lý',
+            title: 'Mẫu import Công tác khác (Khảo thí, Tuyển sinh, Khoa quản lý)',
+            badge: 'Mẫu import',
+            templateName: 'Công tác khác',
           };
         }
         return {
-          title: 'Tổng hợp toàn bộ Công tác khác (Khảo thí, Tuyển sinh, Khoa quản lý & CVHT)',
-          badge: 'Công tác khác (Tổng quát)',
+          title: 'Tổng quan Công tác khác theo từng Mã công việc',
+          badge: 'Tổng quan Công tác khác',
           templateName: 'Công tác khác',
         };
       default:
@@ -139,7 +139,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
 
   const deptInfo = getDepartmentInfo();
   const templateFileName = getDepartmentTemplateFileName(selectedDepartment, nckhTab);
-  const isOtherGeneralView = selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'tong_quat';
+  const isOtherGeneralView = selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'tong_quan';
 
   return (
     <div className="bg-white border-b border-[#e2e8f0] px-3 py-1.5 select-none sticky top-0 z-20 shadow-2xs">
@@ -168,11 +168,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
                 className="h-[30px] px-2.5 rounded-lg flex items-center gap-1 shadow-2xs hover:shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0 no-underline bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border border-emerald-200"
                 title={`Tải file Excel mẫu đã điền sẵn danh sách GV (${
                   templateFacultyLabel === 'all' ? 'Toàn trường' : templateFacultyLabel
-                }) dành cho ${
-                  selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'khoa_quan_ly'
-                    ? 'Khoa quản lý'
-                    : deptInfo.badge
-                }`}
+                }) dành cho ${deptInfo.badge}`}
               >
                 <Download className="w-3.5 h-3.5 text-emerald-700" />
                 <span>Mẫu import</span>

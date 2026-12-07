@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { TeachingRecord, AppMode, PaymentRuleConfig, DepartmentUnit } from '../types';
-import { downloadDepartmentExcelTemplateLive, stripAcademicTitle } from '../utils/excelTemplateGenerator';
+import { downloadDepartmentExcelTemplateLive, downloadJobDutyExcelTemplateLive, stripAcademicTitle } from '../utils/excelTemplateGenerator';
 import {
   INITIAL_JOB_DUTIES,
   JobDutyItem,
@@ -74,6 +74,7 @@ interface ExcelImportModalProps {
   onDownloadTemplate?: () => void;
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
   targetFaculty?: string;
+  targetJobDuty?: JobDutyItem | null;
 }
 
 export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
@@ -89,6 +90,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   onDownloadTemplate,
   nckhTab = 'all',
   targetFaculty = 'all',
+  targetJobDuty = null,
 }) => {
   // 1. Quản lý Đơn vị đang stick chọn theo 4 Khối
   const [selectedUnitId, setSelectedUnitId] = useState<string>('pb_dao_tao');
@@ -293,7 +295,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       };
 
       const colMaGV = getCol(['magv', 'manhansu', 'magiangvien', 'ma', 'manhanvien'], 1);
-      const colHoTen = getCol(['hoten', 'hovaten', 'giangvien', 'tengiangvien'], 2);
+      const colHoTen = getCol(['hoten', 'hovaten', 'tengv', 'giangvien', 'tengiangvien'], 2);
       const colMaLop = getCol(['lop', 'malophocphan', 'malop', 'lophp', 'madetai', 'soissn', 'mabaibao', 'maseminar'], -1);
       const colThucGiang = getCol(
         ['sogiothucgiang', 'thucgiang', 'giothucgiang', 'sogioquydoi', 'gioquydoi', 'tietquydoi', 'sogio', 'sotietqcquydoi', 'sotietqctutinh', 'sotietdinhmucqc', 'sotietqc', 'gioqc'],
@@ -311,8 +313,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         colSoLuong
       );
       const colTinChi = getCol(['sotinchi', 'tinchi', 'sotc', 'tc'], -1);
-      const colXepLoai = getCol(['xeploai', 'loaicv', 'xeploaicovan', 'loaicvht', 'danhgia', 'ketqua'], -1);
-      const colSoHK = getCol(['sohocky', 'sohk', 'hocky', 'thoigiancovan'], -1);
+      const colXepLoai = getCol(['xeploaicovan', 'xeploai', 'loaicv', 'loaicvht', 'danhgia', 'ketqua'], -1);
+      const colSoHK = getCol(['sohockycovan', 'sohocky', 'sohk', 'thoigiancovan'], -1);
       const colLopCVHT = getCol(
         ['lopphutrachcvht', 'lopphutrach', 'lopcvht', 'lopcovan', 'lopsinhvien', 'tenlop', 'malop', 'lophoc', 'dslop', 'lop'],
         -1
@@ -327,6 +329,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const otherErrors: OtherDutyRowError[] = [];
       const otherWarnings: OtherDutyRowError[] = [];
       const generalErrors: ValidationError[] = [];
+      const cvhtCountsByGv: Record<string, number> = {};
 
       const processed = rows.map((row: any, idx: number) => {
         const rowNum = headerRowIdx + 2 + idx;
@@ -350,7 +353,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         const rawHK = colSoHK !== -1 ? Number(row[colSoHK]) : 1;
         const effectiveMaCV =
           rawMaCV ||
-          (mappedDepartmentUnit === 'tuyen_sinh'
+          (targetJobDuty
+            ? String(targetJobDuty.maCV || '').trim().toUpperCase()
+            : mappedDepartmentUnit === 'tuyen_sinh'
             ? 'CTTS'
             : mappedDepartmentUnit === 'co_van_hoc_tap'
             ? 'CVHT'
@@ -409,6 +414,17 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           }
 
           if (
+            targetJobDuty &&
+            rawMaCV &&
+            rawMaCV !== String(targetJobDuty.maCV || '').trim().toUpperCase() &&
+            rawMaCV !== String(targetJobDuty.displayCode || '').trim().toUpperCase()
+          ) {
+            reasons.push(`File chứa mã "${rawMaCV}" không khớp mẫu "${targetJobDuty.maCV}"`);
+            notes.push(`Mẫu này dành riêng cho công việc ${targetJobDuty.maCV} (${targetJobDuty.tenCV}).`);
+          }
+
+          if (
+            !targetJobDuty &&
             mappedDepartmentUnit === 'cong_tac_khac' &&
             ['RDTL', 'RDTN', 'CTHK', 'CTHK_SDH', 'CBHK', 'CTTS'].includes(effectiveMaCV)
           ) {
@@ -449,9 +465,23 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               reasons.push('Thiếu Xếp loại CVHT');
               notes.push('Chọn Xếp loại hợp lệ: A / B (Loại A / Loại B) hoặc Xuất sắc / Tốt / Khá.');
             }
-            if (rawHKStr !== '' && (isNaN(rawHKNum) || rawHKNum <= 0)) {
-              reasons.push(`Số học kỳ "${rawHKStr}" không hợp lệ`);
-              notes.push('Nhập Số học kỳ là 1, 2 hoặc 3.');
+            if (rawHKStr !== '' && (isNaN(rawHKNum) || rawHKNum <= 0 || rawHKNum > 3)) {
+              reasons.push(`Số học kỳ cố vấn "${rawHKStr}" không hợp lệ`);
+              notes.push('Nhập Số học kỳ cố vấn là 1, 2 hoặc 3.');
+            }
+            if (rawMaGV) {
+              const gvKey = rawMaGV.toUpperCase();
+              cvhtCountsByGv[gvKey] = (cvhtCountsByGv[gvKey] || 0) + 1;
+              if (cvhtCountsByGv[gvKey] > 3) {
+                otherWarnings.push({
+                  rowNumber: rowNum,
+                  maGV: rawMaGV,
+                  hoTen: rawHoTen || '—',
+                  maCV: effectiveMaCV || 'CVHT',
+                  reason: `Giảng viên có ${cvhtCountsByGv[gvKey]} lớp CVHT (> 3 lớp)`,
+                  note: 'Mỗi giảng viên cố vấn học tập thông thường từ 1 đến 3 lớp; vui lòng kiểm tra lại.',
+                });
+              }
             }
           } else {
             if (!effectiveMaCV) {
@@ -490,6 +520,21 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 maCV: effectiveMaCV || '—',
                 reason: `Mã "${effectiveMaCV || 'trống'}" đã khóa Số TC`,
                 note: `Số TC (${rawTCStr}) chỉ áp dụng cho Đồ án môn học (DAC1/DAC2), hệ thống tự bỏ qua về 0.`,
+              });
+            }
+
+            const rawLopNonCvht =
+              colLopCVHT !== -1 && row[colLopCVHT] !== undefined && row[colLopCVHT] !== null
+                ? String(row[colLopCVHT]).trim()
+                : '';
+            if (rawLopNonCvht || rawXL) {
+              otherWarnings.push({
+                rowNumber: rowNum,
+                maGV: rawMaGV || '—',
+                hoTen: rawHoTen || '—',
+                maCV: effectiveMaCV || '—',
+                reason: `Mã "${effectiveMaCV || 'trống'}" đã khóa các cột CVHT`,
+                note: 'Lớp phụ trách và Xếp loại CVHT chỉ áp dụng cho mã CVHT, hệ thống tự bỏ qua.',
               });
             }
           }
@@ -640,6 +685,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               rowStr.includes('macanbo') ||
               rowStr.includes('hoten') ||
               rowStr.includes('hovaten') ||
+              rowStr.includes('tengv') ||
               rowStr.includes('tengiangvien')) &&
             (rowStr.includes('mon') ||
               rowStr.includes('hocphan') ||
@@ -657,8 +703,11 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               rowStr.includes('cvht') ||
               rowStr.includes('donvi') ||
               rowStr.includes('macv') ||
+              rowStr.includes('tencv') ||
               rowStr.includes('macongviec') ||
-              rowStr.includes('soluong'))
+              rowStr.includes('soluong') ||
+              rowStr.includes('songay') ||
+              rowStr.includes('khoabomon'))
           ) {
             headerRowIdx = i;
             break;
@@ -675,8 +724,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           return -1;
         };
         const hdrMaGV = findHdrCol(['magv', 'manhansu', 'magiangvien', 'manhanvien', 'macanbo']);
-        const hdrHoTen = findHdrCol(['hoten', 'hovaten', 'tengiangvien', 'giangvien']);
+        const hdrHoTen = findHdrCol(['hoten', 'hovaten', 'tengv', 'tengiangvien', 'giangvien']);
         const hdrMaCV = findHdrCol(['macv', 'macongviec', 'manhiemvu', 'macongtac']);
+        const hdrSoTC = findHdrCol(['sotinchi', 'sotc', 'tinchi']);
         const hdrSoLuong = findHdrCol([
           'soluong',
           'soluongsv',
@@ -714,13 +764,13 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           'lop',
         ]);
         const hdrSiSo = findHdrCol(['sosinhvienlop', 'sosinhvien', 'sisosinhvien', 'sisolop', 'siso', 'sosv', 'tongsv']);
-        const hdrXepLoai = findHdrCol(['xeploai', 'loaicv', 'xeploaicovan', 'loaicvht', 'danhgia', 'ketqua']);
+        const hdrXepLoai = findHdrCol(['xeploaicovan', 'xeploai', 'loaicv', 'loaicvht', 'danhgia', 'ketqua']);
 
         const candidateRows = json.slice(headerRowIdx + 1).filter((r: any) => {
           if (!r || !Array.isArray(r) || r.length === 0) return false;
           const rowStr = r.map((c: any) => normalizeStr(c)).join(' ');
           if (
-            (rowStr.includes('magiangvien') && rowStr.includes('hovaten')) ||
+            (rowStr.includes('magiangvien') && (rowStr.includes('hovaten') || rowStr.includes('hotengiangvien'))) ||
             (rowStr.includes('manhanvien') && rowStr.includes('hovaten')) ||
             (rowStr.includes('mongiangday') && rowStr.includes('malophocphan')) ||
             (rowStr.includes('sosinhvien') && rowStr.includes('sogiomonhoc')) ||
@@ -766,15 +816,19 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             const hasHours = hdrThucGiang !== -1 && !isBlankOrZeroForPreFill(r[hdrThucGiang]);
             return hasLop || hasSiSo || hasQty || hasXepLoai || hasHours;
           }
-          if (hdrMaCV !== -1 && (hdrSoLuong !== -1 || hdrThucGiang !== -1)) {
+          if (
+            (hdrMaCV !== -1 || mappedDepartmentUnit === 'tuyen_sinh' || Boolean(targetJobDuty)) &&
+            (hdrSoLuong !== -1 || hdrThucGiang !== -1)
+          ) {
             const hasQty = hdrSoLuong !== -1 && !isBlankOrZeroForPreFill(r[hdrSoLuong]);
+            const hasTC = hdrSoTC !== -1 && !isBlankOrZeroForPreFill(r[hdrSoTC]);
             const hasHours = hdrThucGiang !== -1 && !isBlankOrZeroForPreFill(r[hdrThucGiang]);
-            if (mappedDepartmentUnit === 'cong_tac_khac') {
-              // Ở Khoa quản lý: cột Mã CV bắt đầu trống; nếu người dùng đã chọn Mã CV (khác CVHT) hoặc nhập Số lượng -> giữ lại để kiểm tra
+            if (mappedDepartmentUnit === 'cong_tac_khac' && !targetJobDuty) {
+              // Ở Khoa quản lý tổng hợp: cột Mã CV bắt đầu trống; nếu người dùng đã chọn Mã CV (khác CVHT) hoặc nhập Số lượng -> giữ lại để kiểm tra
               const hasMaCV = rowMaCV !== '';
-              return hasMaCV || hasQty || hasHours;
+              return hasMaCV || hasQty || hasTC || hasHours;
             }
-            return hasQty || hasHours;
+            return hasQty || hasTC || hasHours;
           }
           return true;
         });
@@ -859,12 +913,16 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       e.stopPropagation();
     }
     try {
-      await downloadDepartmentExcelTemplateLive(
-        mappedDepartmentUnit,
-        currentPeriodName,
-        specificNckhTab || nckhTab,
-        targetFaculty
-      );
+      if (targetJobDuty) {
+        await downloadJobDutyExcelTemplateLive(targetJobDuty, currentPeriodName, targetFaculty);
+      } else {
+        await downloadDepartmentExcelTemplateLive(
+          mappedDepartmentUnit,
+          currentPeriodName,
+          specificNckhTab || nckhTab,
+          targetFaculty
+        );
+      }
       setDownloadSuccess(true);
       setTimeout(() => setDownloadSuccess(false), 4000);
     } catch (err) {
@@ -991,7 +1049,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     };
 
     const colMaGV = getCol(['magv', 'manhansu', 'magiangvien', 'ma', 'manhanvien'], 1);
-    const colHoTen = getCol(['hoten', 'hovaten', 'giangvien', 'tengiangvien', 'hotengiangvien'], 2);
+    const colHoTen = getCol(['hoten', 'hovaten', 'tengv', 'giangvien', 'tengiangvien', 'hotengiangvien'], 2);
     const colHocVi = getCol(
       ['hocvi', 'hocham', 'chucdanh', 'hochocvi', 'hochamhocvi'],
       mappedDepartmentUnit === 'nckh' ? 3 : mappedDepartmentUnit === 'dao_tao' ? 12 : -1
@@ -1020,6 +1078,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         'monhoc',
         'nhiemvu',
         'tencongviec',
+        'tencv',
         'luanvan',
         'noidungnckh',
         'noidung',
@@ -1050,14 +1109,17 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     const colPhanLoai = getCol(['phanloaigiangday', 'phanloai', 'loaihinh', 'hinhthuc'], mappedDepartmentUnit === 'dao_tao' ? 11 : -1);
     const colSTK = getCol(['sotaikhoan', 'sotk', 'stk', 'taikhoan'], mappedDepartmentUnit === 'dao_tao' ? 14 : -1);
     const colNganHang = getCol(['nganhang'], mappedDepartmentUnit === 'dao_tao' ? 15 : -1);
-    const colDot = getCol(['dotthanhtoan', 'dot', 'hocky'], mappedDepartmentUnit === 'dao_tao' ? 16 : -1);
+    const colDot = getCol(['dotthanhtoan', 'dot'], mappedDepartmentUnit === 'dao_tao' ? 16 : -1);
+    const colIdKy = getCol(['idky', 'dotid', 'idkythanhtoan'], -1);
+    const colHocKy = normHeaders.findIndex((h: string) => h === 'hocky' || h === 'hk');
+    const colNamHoc = getCol(['namhoc'], -1);
     const colNgaySinh = getCol(['ngaysinh', 'sinh'], -1);
     const colCCCD = getCol(['socccd', 'cccd', 'cmnd', 'cancuoc'], -1);
     const colLT = getCol(['tietlythuyet', 'tietlt', 'lythuyet', 'lt'], -1);
     const colTH = getCol(['tietthuchanh', 'tietth', 'thuchanh', 'th'], -1);
     const colTinChi = getCol(['sotinchi', 'tinchi', 'sotc', 'tc'], -1);
-    const colXepLoai = getCol(['xeploai', 'loaicv', 'xeploaicovan', 'loaicvht', 'danhgia', 'ketqua'], -1);
-    const colSoHK = getCol(['sohocky', 'sohk', 'hocky', 'thoigiancovan'], -1);
+    const colXepLoai = getCol(['xeploaicovan', 'xeploai', 'loaicv', 'loaicvht', 'danhgia', 'ketqua'], -1);
+    const colSoHK = getCol(['sohockycovan', 'sohocky', 'sohk', 'thoigiancovan'], -1);
     const colLopCVHT = getCol(
       ['lopphutrachcvht', 'lopphutrach', 'lopcvht', 'lopcovan', 'lopsinhvien', 'tenlop', 'malop', 'lophoc', 'lop'],
       -1
@@ -1082,7 +1144,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
       const rawMaCV =
         (colMaCV !== -1 && vals[colMaCV] ? String(vals[colMaCV]).trim().toUpperCase() : '') ||
-        (mappedDepartmentUnit === 'tuyen_sinh'
+        (targetJobDuty
+          ? String(targetJobDuty.maCV || '').trim().toUpperCase()
+          : mappedDepartmentUnit === 'tuyen_sinh'
           ? 'CTTS'
           : mappedDepartmentUnit === 'co_van_hoc_tap'
           ? 'CVHT'
@@ -1099,7 +1163,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const isCvhtRow =
         rawMaCV === 'CVHT' ||
         mappedDepartmentUnit === 'co_van_hoc_tap' ||
-        Boolean(colXepLoai !== -1 && (vals[colXepLoai] || preLopCvht));
+        (!rawMaCV && Boolean(colXepLoai !== -1 && (vals[colXepLoai] || preLopCvht)));
 
       let finalTenHocPhan = colHocPhan !== -1 ? String(vals[colHocPhan] || '') : '';
       if (isCvhtRow) {
@@ -1213,7 +1277,13 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
       const soTaiKhoan = String((colSTK !== -1 ? vals[colSTK] : '') || '1028746' + (10000 + index));
       const nganHang = String((colNganHang !== -1 ? vals[colNganHang] : '') || 'VietinBank CN Cần Thơ');
-      const dotThanhToan = String((colDot !== -1 ? vals[colDot] : '') || currentPeriodName || 'Học kỳ 1 2026-2027').trim();
+      const rawIdKy = colIdKy !== -1 && vals[colIdKy] !== undefined && vals[colIdKy] !== '' ? Number(vals[colIdKy]) : NaN;
+      const dotId = !isNaN(rawIdKy) && rawIdKy > 0 ? rawIdKy : undefined;
+      const hocKy = colHocKy !== -1 && vals[colHocKy] ? String(vals[colHocKy]).trim() : undefined;
+      const namHoc = colNamHoc !== -1 && vals[colNamHoc] ? String(vals[colNamHoc]).trim() : undefined;
+      const dotFromRow = colDot !== -1 && vals[colDot] ? String(vals[colDot]).trim() : '';
+      const dotFromPeriodCols = [hocKy, namHoc].filter(Boolean).join(' ').trim();
+      const dotThanhToan = (dotFromRow || dotFromPeriodCols || currentPeriodName || 'Học kỳ 1 2026-2027').trim();
 
       const rawTheLoai = colTheLoaiNCKH !== -1 && vals[colTheLoaiNCKH] ? String(vals[colTheLoaiNCKH]).trim() : '';
       let theLoaiNCKH = rawTheLoai;
@@ -1241,15 +1311,16 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         }
       }
       const rawGhiChu = colGhiChu !== -1 && vals[colGhiChu] ? String(vals[colGhiChu]).trim() : '';
-      const rawXepLoaiCVHT = colXepLoai !== -1 && vals[colXepLoai] ? String(vals[colXepLoai]).trim() : undefined;
+      const rawXepLoaiCVHT =
+        isCvhtRow && colXepLoai !== -1 && vals[colXepLoai] ? String(vals[colXepLoai]).trim() : undefined;
       const rawSoHKCVHT =
-        colSoHK !== -1 && vals[colSoHK] !== undefined && vals[colSoHK] !== '' && !isNaN(Number(vals[colSoHK]))
+        isCvhtRow && colSoHK !== -1 && vals[colSoHK] !== undefined && vals[colSoHK] !== '' && !isNaN(Number(vals[colSoHK]))
           ? Number(vals[colSoHK])
           : isCvhtRow
           ? 1
           : undefined;
       const rawLopCVHT =
-        colLopCVHT !== -1 && vals[colLopCVHT]
+        isCvhtRow && colLopCVHT !== -1 && vals[colLopCVHT]
           ? String(vals[colLopCVHT]).trim()
           : isCvhtRow
           ? maLop
@@ -1321,6 +1392,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           : `${currentSelectedUnit.name} import`,
         trangThai: item.isDuplicate ? 'trung_lap' : 'hop_le',
         dotThanhToan,
+        dotId,
+        hocKy,
+        namHoc,
         nhomCongViec: dutyCatalogItem?.nhomCV,
         maCV: rawMaCV || (mappedDepartmentUnit === 'tuyen_sinh' ? 'CTTS' : mappedDepartmentUnit === 'co_van_hoc_tap' ? 'CVHT' : undefined),
         tenCongViec: dutyCatalogItem?.tenCV,
@@ -1398,7 +1472,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             <div className="min-w-0 pr-8">
               <h3 className="text-[17px] font-bold text-slate-900 tracking-tight flex items-center gap-2 flex-wrap">
                 <span>
-                  {isOtherDutyMode
+                  {targetJobDuty
+                    ? `Import Excel — ${targetJobDuty.tenCV} (${targetJobDuty.maCV})`
+                    : isOtherDutyMode
                     ? `Import Excel — ${currentDeptMeta.name}`
                     : 'Import dữ liệu thanh toán & thù lao'}
                 </span>

@@ -24,13 +24,15 @@ import { FinanceDisbursementPage } from './components/FinanceDisbursementPage';
 import { ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { AccountPermissionPage } from './components/AccountPermissionPage';
 import { TeachingScheduleReport } from './components/TeachingScheduleReport';
+import { OtherDutiesWorkspace } from './components/OtherDutiesWorkspace';
 import { ResearchScheduleReport } from './components/ResearchScheduleReport';
 import { ExamScheduleReport } from './components/ExamScheduleReport';
 import { ThesisScheduleReport } from './components/ThesisScheduleReport';
 import { AdvisorScheduleReport } from './components/AdvisorScheduleReport';
 import { AdmissionScheduleReport } from './components/AdmissionScheduleReport';
 import { OtherDutiesScheduleReport } from './components/OtherDutiesScheduleReport';
-import { downloadDepartmentExcelTemplateLive, exportDepartmentDataExcel, saveWorkbookToFile } from './utils/excelTemplateGenerator';
+import { downloadDepartmentExcelTemplateLive, downloadJobDutyExcelTemplateLive, exportDepartmentDataExcel, saveWorkbookToFile } from './utils/excelTemplateGenerator';
+import { JobDutyItem } from './data/jobDutyCatalog';
 import { findOrganizationUnit, normalizeOrgString } from './data/personnelCatalog';
 import { resolveEffectiveUserScope } from './utils/rolePermissions';
 import { SystemUsersPage } from './components/SystemUsersPage';
@@ -302,8 +304,10 @@ export default function App() {
   // NCKH Sub-Tabs ('all' | 'bai_bao' | 'seminar' | 'de_tai')
   const [nckhTab, setNckhTab] = useState<'all' | 'bai_bao' | 'seminar' | 'de_tai'>('all');
 
-  // Công tác khác Sub-Tabs: 'tong_quat' (hiển thị toàn bộ Công tác khác) | 'khoa_quan_ly' (chỉ nhóm Khoa & PTN)
-  const [otherDutiesTab, setOtherDutiesTab] = useState<'tong_quat' | 'khoa_quan_ly'>(() => initialUserScope.defaultOtherDutiesTab);
+  // Công tác khác Sub-Tabs: 'tong_quan' (Tổng quan theo Mã CV) | 'mau_import' (Danh sách mẫu import)
+  const [otherDutiesTab, setOtherDutiesTab] = useState<'tong_quan' | 'mau_import'>(() => initialUserScope.defaultOtherDutiesTab);
+  const [importTargetDepartment, setImportTargetDepartment] = useState<DepartmentUnit | null>(null);
+  const [importTargetDuty, setImportTargetDuty] = useState<JobDutyItem | null>(null);
 
   // Top Filter state - Khoa, Năm học, Học kỳ, Tên giảng viên, Môn giảng dạy
   const [filters, setFilters] = useState<FilterState>({
@@ -392,6 +396,8 @@ export default function App() {
             thucNhan: Math.round(thanhTien * 0.9),
             trangThai: 'da_so_hoa',
             dotThanhToan: row.dot_thanh_toan || currentPeriodName,
+            hocKy: row.dot_hoc_ky || undefined,
+            namHoc: row.dot_nam_hoc || undefined,
             ghiChuThongTin: row.ghi_chu || undefined,
           };
         });
@@ -765,11 +771,19 @@ export default function App() {
     setSelectedAdmissionScheduleMaGV(null);
     setSelectedOtherDutiesScheduleMaGV(null);
     if (department) {
-      setSelectedDepartment(department);
+      const normalizedDept: DepartmentUnit =
+        ['khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an'].includes(department)
+          ? 'cong_tac_khac'
+          : department;
+      setSelectedDepartment(normalizedDept);
     }
     if (itemKey === 'ke_khai_upload') {
       if (department) {
-        setSelectedDepartment(department);
+        const normalizedDept: DepartmentUnit =
+          ['khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an'].includes(department)
+            ? 'cong_tac_khac'
+            : department;
+        setSelectedDepartment(normalizedDept);
       }
     } else if (itemKey === 'nhap_lieu_phu_luc') {
       setSelectedDepartment('all');
@@ -823,15 +837,9 @@ export default function App() {
       return item.phongBanQuanLy === 'co_van_hoc_tap' || (item.phongBanQuanLy === 'cong_tac_khac' && isAdvisorCode);
     }
     if (selectedDepartment === 'cong_tac_khac') {
-      const isAnyOtherDuty = ['cong_tac_khac', 'khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an'].includes(
+      return ['cong_tac_khac', 'khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an'].includes(
         item.phongBanQuanLy
       );
-      if (!isAnyOtherDuty) return false;
-      if (otherDutiesTab === 'khoa_quan_ly') {
-        if (item.phongBanQuanLy === 'do_an' || item.phongBanQuanLy === 'co_van_hoc_tap') return true;
-        return item.phongBanQuanLy === 'cong_tac_khac' && !isExamCode && !isAdmissionCode;
-      }
-      return true;
     }
 
     return item.phongBanQuanLy === selectedDepartment;
@@ -844,12 +852,12 @@ export default function App() {
       if (!matchesCurrentSubView(item)) {
         return false;
       }
-      // 2. Filter by department in FilterSection
-      if (filters.department !== 'all' && item.phongBanQuanLy !== filters.department) {
+      // 2. Filter by department in FilterSection (không áp dụng FilterSection phụ khi ở màn hình Công tác khác)
+      if (selectedDepartment !== 'cong_tac_khac' && filters.department !== 'all' && item.phongBanQuanLy !== filters.department) {
         return false;
       }
       // 3. Filter by Faculty (Khoa / Bộ môn) — hỗ trợ đối chiếu cả tên chuẩn TDU và tên rút gọn
-      if (filters.faculty !== 'all') {
+      if (selectedDepartment !== 'cong_tac_khac' && filters.faculty !== 'all') {
         const selectedUnit = findOrganizationUnit(filters.faculty);
         const itemUnit = findOrganizationUnit(item.khoaBoMon || '');
         const matchesFaculty =
@@ -863,7 +871,7 @@ export default function App() {
       // Filter by Academic Year (Năm học)
       if (filters.academicYear !== 'all') {
         const yearNorm = filters.academicYear.replace(/\s+/g, '');
-        const itemDot = (item.dotThanhToan || '').replace(/\s+/g, '');
+        const itemDot = `${item.dotThanhToan || ''} ${item.namHoc || ''}`.replace(/\s+/g, '');
         if (!itemDot.includes(yearNorm) && !itemDot.includes(filters.academicYear)) {
           return false;
         }
@@ -871,7 +879,7 @@ export default function App() {
       // Filter by Semester (Học kỳ)
       if (filters.semester !== 'all') {
         const semNorm = filters.semester.replace(/\s+/g, '').toLowerCase();
-        const itemDot = (item.dotThanhToan || '').replace(/\s+/g, '').toLowerCase();
+        const itemDot = `${item.dotThanhToan || ''} ${item.hocKy || ''}`.replace(/\s+/g, '').toLowerCase();
         if (!itemDot.includes(semNorm) && !itemDot.includes(filters.semester.toLowerCase())) {
           return false;
         }
@@ -1367,18 +1375,22 @@ export default function App() {
     isAppend: boolean,
     fileName?: string
   ): Promise<{ success: boolean; inserted?: number; message?: string }> => {
+    const effectiveDept = importTargetDepartment || selectedDepartment;
+    const effectiveSubgroup = effectiveDept === 'cong_tac_khac' ? 'khoa_quan_ly' : otherDutiesTab;
     const hasOtherDutyRecords = records.some((r) => isOtherDutyDept(r.phongBanQuanLy));
-    if (isOtherDutyDept(selectedDepartment) || hasOtherDutyRecords) {
+    if (isOtherDutyDept(effectiveDept) || hasOtherDutyRecords) {
       try {
         const res = await fetch('/api/other-duties/batch-import', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            department: selectedDepartment,
-            subgroup: otherDutiesTab,
+            department: effectiveDept,
+            subgroup: effectiveSubgroup,
+            target_ma_cv: importTargetDuty?.maCV,
             replace: !isAppend,
             records,
-            file_name: fileName || `Import_${selectedDepartment}.xlsx`,
+            file_name: fileName || `Import_${importTargetDuty?.maCV || effectiveDept}.xlsx`,
+            dot_id: records.find((r) => r.dotId)?.dotId,
             dot_name: currentPeriodName,
             importer_email: currentAccount?.email,
           }),
@@ -1826,6 +1838,51 @@ export default function App() {
                 />
               </div>
             </div>
+          ) : selectedDepartment === 'cong_tac_khac' ? (
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-white">
+              {inlineNotice && (
+                <div className="mx-3 mt-2 mb-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-300 text-[#005325] text-[12px] flex items-center justify-between animate-fadeIn shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="font-medium">{inlineNotice}</span>
+                  </div>
+                  <button
+                    onClick={() => setInlineNotice(null)}
+                    className="text-emerald-700 hover:text-emerald-900 text-sm px-1.5 cursor-pointer font-bold leading-none"
+                    title="Đóng thông báo"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
+              <OtherDutiesWorkspace
+                mode={otherDutiesTab}
+                onChangeMode={setOtherDutiesTab}
+                records={filteredTeaching}
+                scope={resolveEffectiveUserScope(currentAccount, currentRole)}
+                currentPeriodName={currentPeriodName}
+                resolvedTemplateFaculty={resolvedTemplateFaculty}
+                onOpenImportForDuty={(duty) => {
+                  const code = String(duty.maCV || '').trim().toUpperCase();
+                  const dept: DepartmentUnit =
+                    code === 'CTTS' || duty.donViQuanLy === 'tuyen_sinh'
+                      ? 'tuyen_sinh'
+                      : duty.donViQuanLy === 'khao_thi'
+                      ? 'khao_thi'
+                      : code === 'CVHT' || duty.donViQuanLy === 'ctsv'
+                      ? 'co_van_hoc_tap'
+                      : 'cong_tac_khac';
+                  setImportTargetDuty(duty);
+                  setImportTargetDepartment(dept);
+                  setIsAppendMode(false);
+                  setIsExcelImportOpen(true);
+                }}
+                onExportTemplateForDuty={(duty) =>
+                  downloadJobDutyExcelTemplateLive(duty, currentPeriodName, resolvedTemplateFaculty)
+                }
+              />
+            </div>
           ) : (
             <div
               className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-white"
@@ -1930,8 +1987,6 @@ export default function App() {
                         setSelectedAdvisorScheduleMaGV(record.maGV);
                       } else if (selectedDepartment === 'tuyen_sinh') {
                         setSelectedAdmissionScheduleMaGV(record.maGV);
-                      } else if (selectedDepartment === 'cong_tac_khac') {
-                        setSelectedOtherDutiesScheduleMaGV(record.maGV);
                       } else {
                         setSelectedScheduleMaGV(record.maGV);
                       }
@@ -1983,18 +2038,26 @@ export default function App() {
       {/* Excel Import with Validation Engine Modal */}
       <ExcelImportModal
         isOpen={isExcelImportOpen}
-        onClose={() => setIsExcelImportOpen(false)}
+        onClose={() => {
+          setIsExcelImportOpen(false);
+          setImportTargetDepartment(null);
+          setImportTargetDuty(null);
+        }}
         onImportTeaching={handleImportTeaching}
         isAppendMode={isAppendMode}
         appMode={appMode}
         currentRecords={teachingList}
         config={paymentRules}
-        departmentUnit={selectedDepartment === 'all' ? 'dao_tao' : selectedDepartment}
-        onDepartmentChange={setSelectedDepartment}
+        departmentUnit={importTargetDepartment || (selectedDepartment === 'all' ? 'dao_tao' : selectedDepartment)}
+        onDepartmentChange={(dept) => {
+          if (importTargetDepartment) setImportTargetDepartment(dept);
+          else setSelectedDepartment(dept);
+        }}
         currentPeriodName={currentPeriodName}
         onDownloadTemplate={handleDownloadTemplate}
         nckhTab={nckhTab}
         targetFaculty={resolvedTemplateFaculty}
+        targetJobDuty={importTargetDuty}
       />
 
       {/* Official Acceptance & Payment Minutes Modal */}

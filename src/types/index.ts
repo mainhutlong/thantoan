@@ -99,7 +99,10 @@ export interface TeachingRecord {
   nganHang?: string;
   nguoiThucHien?: string;
   trangThai: DataQuality;
+  dotId?: number;
   dotThanhToan: string;
+  hocKy?: string;
+  namHoc?: string;
   ghiChu?: string;
   hasFeedback?: boolean;
 

@@ -87,7 +87,7 @@ table,
 
 table thead,
 table thead tr,
-table thead th,
+table thead th:not(.keep-thead-color),
 table tfoot,
 table tfoot tr,
 table tfoot th,
@@ -105,11 +105,11 @@ table tbody td {
   font-weight: 400 !important;
 }
 
-table tbody td span,
+table tbody td span:not(.keep-btn-text),
 table tbody td a,
 table tbody td p,
 table tbody td strong,
-table tbody td button:not([title*="Xem"]):not([title*="Sửa"]):not([title*="Chỉnh sửa"]):not([title*="Xóa"]):not([title*="Kỳ thanh toán"]) {
+table tbody td button:not([title*="Xem"]):not([title*="Sửa"]):not([title*="Chỉnh sửa"]):not([title*="Xóa"]):not([title*="Kỳ thanh toán"]):not(.keep-btn) {
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important;
   font-weight: 400 !important;
   color: #475569 !important;

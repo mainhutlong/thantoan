@@ -103,6 +103,41 @@ async function resolveActiveDotId(conn: any, requestedDotId?: number, dotName?: 
 }
 
 /**
+ * GET /api/other-duties/periods
+ * Lấy danh sách các đợt thanh toán từ bảng dot_thanh_toan
+ */
+router.get('/periods', async (_req, res) => {
+  try {
+    const [rows]: any = await pool.query(
+      `SELECT id, ma_dot, ten_dot, nam_hoc, hoc_ky, trang_thai
+       FROM dot_thanh_toan
+       ORDER BY id ASC`
+    );
+    res.json({ success: true, data: rows || [] });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: 'Lỗi truy vấn đợt thanh toán', error: err.message });
+  }
+});
+
+/**
+ * GET /api/other-duties/faculties
+ * Lấy danh sách các Khoa chính thức (khoi = 'KHOA') từ bảng don_vi
+ */
+router.get('/faculties', async (_req, res) => {
+  try {
+    const [rows]: any = await pool.query(
+      `SELECT id, ma_don_vi, ten_don_vi
+       FROM don_vi
+       WHERE khoi = 'KHOA' AND trang_thai = 1
+       ORDER BY id ASC`
+    );
+    res.json({ success: true, data: rows || [] });
+  } catch (err: any) {
+    res.status(500).json({ success: false, message: 'Lỗi truy vấn danh sách Khoa', error: err.message });
+  }
+});
+
+/**
  * GET /api/other-duties
  * Lấy toàn bộ bản ghi Công tác khác đang lưu trong MySQL (thanh_toan_cong_tac_khac JOIN dm_cong_tac_khac)
  */
@@ -113,6 +148,8 @@ router.get('/', async (req, res) => {
 
     const [rows]: any = await pool.query(
       `SELECT t.*,
+              dt.hoc_ky AS dot_hoc_ky,
+              dt.nam_hoc AS dot_nam_hoc,
               d.ten_cong_viec AS dm_ten_cv,
               d.nhom_hien_thi AS dm_nhom_hien_thi,
               d.nhom_cong_tac AS dm_nhom_cong_tac,
@@ -121,6 +158,7 @@ router.get('/', async (req, res) => {
               d.kieu_tinh AS dm_kieu_tinh,
               d.don_vi_quan_ly AS dm_don_vi_quan_ly
        FROM thanh_toan_cong_tac_khac t
+       LEFT JOIN dot_thanh_toan dt ON t.dot_id = dt.id
        LEFT JOIN dm_cong_tac_khac d ON t.ma_cong_viec = d.ma_cong_viec
        WHERE ${scope.sql.replace(/\b(phong_ban_quan_ly|ma_cong_viec)\b/g, 't.$1')}
        ORDER BY t.id DESC`
@@ -149,6 +187,7 @@ router.post('/batch-import', async (req, res) => {
       dot_name,
       department = 'cong_tac_khac',
       subgroup = 'tong_quat',
+      target_ma_cv,
       replace = false,
       records = [],
       file_name = 'Import_Cong_Tac_Khac.xlsx',
@@ -163,10 +202,18 @@ router.post('/batch-import', async (req, res) => {
 
     const activeDotId = await resolveActiveDotId(conn, Number(dot_id) || undefined, dot_name);
 
-    // Nếu ở chế độ thay thế (không phải nhập bổ sung), xóa dữ liệu cũ thuộc phạm vi và đợt đang chọn
+    // Nếu ở chế độ thay thế (không phải nhập bổ sung), xóa dữ liệu cũ thuộc đúng Mã CV (hoặc phạm vi) và đợt đang chọn
     if (replace) {
-      const scope = buildScopeCondition(department, subgroup);
-      await conn.query(`DELETE FROM thanh_toan_cong_tac_khac WHERE dot_id = ? AND (${scope.sql})`, [activeDotId]);
+      const cleanTargetCode = String(target_ma_cv || '').trim().toUpperCase();
+      if (cleanTargetCode) {
+        await conn.query(
+          `DELETE FROM thanh_toan_cong_tac_khac WHERE dot_id = ? AND ma_cong_viec = ?`,
+          [activeDotId, cleanTargetCode]
+        );
+      } else {
+        const scope = buildScopeCondition(department, subgroup);
+        await conn.query(`DELETE FROM thanh_toan_cong_tac_khac WHERE dot_id = ? AND (${scope.sql})`, [activeDotId]);
+      }
     }
 
     // Nạp danh mục Mã CV dùng chung (gồm cả kieu_tinh & don_vi_quan_ly) để đảm bảo khóa ngoại chính xác
