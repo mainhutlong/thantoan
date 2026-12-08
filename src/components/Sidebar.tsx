@@ -29,8 +29,8 @@ interface SidebarProps {
   currentAccount?: UserAccount;
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
   onSelectNckhTab?: (tab: 'all' | 'bai_bao' | 'seminar' | 'de_tai') => void;
-  otherDutiesTab?: 'tong_quan' | 'mau_import' | 'xem_chi_tiet';
-  onSelectOtherDutiesTab?: (tab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet') => void;
+  otherDutiesTab?: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' | 'nhat_ky';
+  onSelectOtherDutiesTab?: (tab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' | 'nhat_ky') => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -78,7 +78,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   } = scope;
 
   const isAnyOtherSpecialty = isChuyenVienKhoa || isKhaoThi || isTuyenSinh || isCVHT;
-  const visibleOtherSubmenuCount = 3;
+  const visibleOtherSubmenuCount = 4;
 
   // Accordion state: Tự động mở đúng phân hệ người dùng đang phụ trách
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
@@ -405,6 +405,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           >
                             <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"></span>
                             <span className="truncate">3. Thống kê</span>
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              onSelectOtherDutiesTab?.('nhat_ky');
+                              handleItemClick('ke_khai_upload', 'cong_tac_khac');
+                            }}
+                            className={`w-full text-left px-2 py-1 rounded text-[11.5px] transition-colors flex items-center gap-1.5 cursor-pointer ${
+                              isItemActive('ke_khai_upload', 'cong_tac_khac') && otherDutiesTab === 'nhat_ky'
+                                ? 'bg-rose-100/90 text-rose-900 font-bold'
+                                : 'text-slate-600 hover:bg-slate-100 hover:text-rose-700 font-medium'
+                            }`}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0"></span>
+                            <span className="truncate">4. Nhật ký hệ thống</span>
                           </button>
                         </div>
                       )}

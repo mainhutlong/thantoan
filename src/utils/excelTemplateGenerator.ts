@@ -919,7 +919,7 @@ export const buildDepartmentExcelTemplateBytes = (
         makeUnitCell(rowNum, pair?.staff.donVi),
         pair ? pair.duty.maCV : '',
         buildFormulaCell(`IFERROR(VLOOKUP(E${rowNum},${examCatalogRef},2,FALSE),"")`, pair?.duty.tenCV),
-        0, // Mặc định số lượng = 0; các dòng số lượng = 0 sẽ tự bỏ qua khi Import
+        pair ? 0 : '', // Chỉ điền mặc định 0 cho dòng có dữ liệu; dòng trống để trống
         '',
         '',
         '',
@@ -1196,7 +1196,7 @@ export const buildDepartmentExcelTemplateBytes = (
         sp ? cvhtDuty?.maCV || 'CVHT' : '',
         '',
         '',
-        0,
+        sp ? 0 : '',
         '',
         buildFormulaCell(`IF(B${rowNum}="","","${safePeriodFormulaStr}")`, sp ? periodLabel : undefined),
         buildFormulaCell(cvhtFormula),
@@ -1254,7 +1254,7 @@ export const buildDepartmentExcelTemplateBytes = (
         staff ? staff.maNhanSu : '',
         makeNameCell(rowNum, staff?.hoTen),
         makeUnitCell(rowNum, staff?.donVi),
-        0, // Mặc định số ngày công tác = 0
+        staff ? 0 : '', // Chỉ điền mặc định 0 cho dòng có dữ liệu; dòng trống để trống
         '',
         '',
         '',
@@ -1449,7 +1449,7 @@ export const buildDepartmentExcelTemplateBytes = (
         makeUnitCell(rowNum, sp?.donVi),
         '', // Chọn Mã CV theo thực tế phát sinh (chèn thêm dòng nếu 1 GV có nhiều công việc)
         buildFormulaCell(`IFERROR(VLOOKUP(F${rowNum},${dutyCatalogRef},2,FALSE),"")`),
-        0,
+        sp ? 0 : '',
         '',
         '',
         '',
@@ -1836,12 +1836,12 @@ export const buildJobDutyTemplateModel = (
         makeDutyNameCell(rowNum, staff ? duty.tenCV : undefined),
       ];
       if (isCvht) {
-        return [...baseCells, '', '', 0, '', '', '', '', ''];
+        return [...baseCells, '', '', staff ? 0 : '', '', '', '', '', ''];
       }
       if (isCredit) {
-        return [...baseCells, 0, 0, '', '', '', ''];
+        return [...baseCells, staff ? 0 : '', staff ? 0 : '', '', '', '', ''];
       }
-      return [...baseCells, 0, '', '', '', ''];
+      return [...baseCells, staff ? 0 : '', '', '', '', ''];
     });
 
     const ws = createStyledWorksheet(title, columns, rows, undefined, {

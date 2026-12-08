@@ -304,8 +304,8 @@ export default function App() {
   // NCKH Sub-Tabs ('all' | 'bai_bao' | 'seminar' | 'de_tai')
   const [nckhTab, setNckhTab] = useState<'all' | 'bai_bao' | 'seminar' | 'de_tai'>('all');
 
-  // Công tác khác Sub-Tabs: 'tong_quan' (Tổng quan theo Mã CV) | 'mau_import' (Danh sách mẫu import) | 'xem_chi_tiet' (List tổng quan -> bảng 34 mục)
-  const [otherDutiesTab, setOtherDutiesTab] = useState<'tong_quan' | 'mau_import' | 'xem_chi_tiet'>(() => initialUserScope.defaultOtherDutiesTab);
+  // Công tác khác Sub-Tabs: 'tong_quan' (Thống kê) | 'mau_import' (Mẫu import) | 'xem_chi_tiet' (Tổng quan) | 'nhat_ky' (Nhật ký hệ thống)
+  const [otherDutiesTab, setOtherDutiesTab] = useState<'tong_quan' | 'mau_import' | 'xem_chi_tiet' | 'nhat_ky'>(() => initialUserScope.defaultOtherDutiesTab);
   const [importTargetDepartment, setImportTargetDepartment] = useState<DepartmentUnit | null>(null);
   const [importTargetDuty, setImportTargetDuty] = useState<JobDutyItem | null>(null);
 
@@ -398,6 +398,7 @@ export default function App() {
             thueTNCN: Math.round(thanhTien * 0.1),
             thucNhan: Math.round(thanhTien * 0.9),
             trangThai: 'da_so_hoa',
+            dotId: row.dot_id ? Number(row.dot_id) : undefined,
             dotThanhToan: row.dot_thanh_toan || currentPeriodName,
             hocKy: row.dot_hoc_ky || undefined,
             namHoc: row.dot_nam_hoc || undefined,
@@ -864,8 +865,8 @@ export default function App() {
       if (selectedDepartment !== 'cong_tac_khac' && filters.department !== 'all' && item.phongBanQuanLy !== filters.department) {
         return false;
       }
-      // 3. Filter by Faculty (Khoa / Bộ môn) — hỗ trợ đối chiếu cả tên chuẩn TDU và tên rút gọn
-      if (selectedDepartment !== 'cong_tac_khac' && filters.faculty !== 'all') {
+      // 3. Filter by Faculty (Khoa / Bộ môn) — áp dụng cả cho Công tác khác và hỗ trợ đối chiếu tên chuẩn TDU / rút gọn
+      if (filters.faculty !== 'all') {
         const selectedUnit = findOrganizationUnit(filters.faculty);
         const itemUnit = findOrganizationUnit(item.khoaBoMon || '');
         const matchesFaculty =
@@ -884,21 +885,54 @@ export default function App() {
           return false;
         }
       }
-      // Filter by Semester (Học kỳ)
+      // Filter by Semester (Học kỳ) — hỗ trợ cả dạng "Học kỳ 1" và "HK1"
       if (filters.semester !== 'all') {
-        const semNorm = filters.semester.replace(/\s+/g, '').toLowerCase();
-        const itemDot = `${item.dotThanhToan || ''} ${item.hocKy || ''}`.replace(/\s+/g, '').toLowerCase();
-        if (!itemDot.includes(semNorm) && !itemDot.includes(filters.semester.toLowerCase())) {
+        const semNorm = normalizeOrgString(filters.semester).replace(/\s+/g, '');
+        const itemDot = normalizeOrgString(`${item.dotThanhToan || ''} ${item.hocKy || ''}`).replace(/\s+/g, '');
+        const semAliases =
+          semNorm === 'hocky1'
+            ? ['hocky1', 'hk1']
+            : semNorm === 'hocky2'
+            ? ['hocky2', 'hk2']
+            : semNorm === 'hockyhe'
+            ? ['hockyhe', 'hkhe']
+            : [semNorm];
+        if (!semAliases.some((a) => itemDot.includes(a))) {
           return false;
         }
       }
-      // Filter by Lecturer Name (Họ tên Giảng viên)
-      if (filters.lecturerName && !item.hoTen.toLowerCase().includes(filters.lecturerName.trim().toLowerCase())) {
-        return false;
+      // Filter by Lecturer Name / Mã GV (Họ tên Giảng viên — hỗ trợ tìm có dấu và không dấu)
+      if (filters.lecturerName && filters.lecturerName.trim() !== '') {
+        const qRaw = filters.lecturerName.trim().toLowerCase();
+        const qNorm = normalizeOrgString(qRaw);
+        const hayRaw = `${item.hoTen || ''} ${item.maGV || ''}`.toLowerCase();
+        const hayNorm = normalizeOrgString(hayRaw);
+        if (!hayRaw.includes(qRaw) && (!qNorm || !hayNorm.includes(qNorm))) {
+          return false;
+        }
       }
-      // Filter by Subject Name (Môn giảng dạy)
-      if (filters.subjectName && !item.tenHocPhan.toLowerCase().includes(filters.subjectName.trim().toLowerCase())) {
-        return false;
+      // Filter by Subject Name / Công việc / Mã CV (hỗ trợ cả Giờ giảng và Công tác khác)
+      if (filters.subjectName && filters.subjectName.trim() !== '') {
+        const qRaw = filters.subjectName.trim().toLowerCase();
+        const qNorm = normalizeOrgString(qRaw);
+        const hayRaw = [
+          item.tenHocPhan,
+          item.tenCongViec,
+          item.maCV,
+          item.nhomCongViec,
+          item.loaiHoatDong,
+          item.maLopHocPhan,
+          item.nhiemVuKiemNhiem,
+          item.lopCVHT,
+          item.diaBanTuyenSinh,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        const hayNorm = normalizeOrgString(hayRaw);
+        if (!hayRaw.includes(qRaw) && (!qNorm || !hayNorm.includes(qNorm))) {
+          return false;
+        }
       }
       // 4. Filter by Quality / Status
       if (filters.dataQuality !== 'all' && item.trangThai !== filters.dataQuality) {
@@ -1090,6 +1124,7 @@ export default function App() {
             dot_name: currentPeriodName,
             importer_email: currentAccount?.email,
             importer_ma_gv: currentAccount?.maGV,
+            importer_name: currentAccount?.fullName,
           }),
         });
         const json = await res.json();
@@ -1156,13 +1191,25 @@ export default function App() {
     }
 
     const maGV = target.maGV;
+    const actorQs = new URLSearchParams({
+      actor_ma_gv: currentAccount?.maGV || '',
+      actor_name: currentAccount?.fullName || '',
+      actor_email: currentAccount?.email || '',
+      actor_unit: currentAccount?.departmentName || '',
+    }).toString();
+
     if ((isOtherDutyDept(selectedDepartment) || isOtherDutyDept(target.phongBanQuanLy)) && maGV) {
       try {
         const deptForDelete = isOtherDutyDept(selectedDepartment) ? selectedDepartment : target.phongBanQuanLy;
-        await fetch(
-          `/api/other-duties/lecturer/${encodeURIComponent(maGV)}?department=${deptForDelete}&subgroup=${otherDutiesTab}`,
+        const res = await fetch(
+          `/api/other-duties/lecturer/${encodeURIComponent(maGV)}?department=${deptForDelete}&subgroup=${otherDutiesTab}&${actorQs}`,
           { method: 'DELETE' }
         );
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok && json?.message) {
+          alert(json.message);
+          return;
+        }
       } catch (err) {
         console.warn('Lỗi khi xóa dữ liệu Công tác khác của GV trên DB:', err);
       }
@@ -1311,11 +1358,24 @@ export default function App() {
         return;
       }
 
+      const actorQs = new URLSearchParams({
+        actor_ma_gv: currentAccount?.maGV || '',
+        actor_name: currentAccount?.fullName || '',
+        actor_email: currentAccount?.email || '',
+        actor_unit: currentAccount?.departmentName || '',
+      }).toString();
+
       if (isOtherDutyDept(selectedDepartment)) {
         try {
-          await fetch(`/api/other-duties/clear?department=${selectedDepartment}&subgroup=${otherDutiesTab}`, {
-            method: 'DELETE',
-          });
+          const res = await fetch(
+            `/api/other-duties/clear?department=${selectedDepartment}&subgroup=${otherDutiesTab}&${actorQs}`,
+            { method: 'DELETE' }
+          );
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok && json?.message) {
+            alert(json.message);
+            return;
+          }
         } catch (err) {
           console.warn('Lỗi khi xóa bảng Công tác khác DB:', err);
         }
@@ -1328,15 +1388,26 @@ export default function App() {
         targetName: 'Tất cả các khối / chuyên mục',
         targetType: 'Thao tác nguy hiểm',
         message: 'Bạn có chắc chắn muốn xóa toàn bộ dữ liệu của tất cả các khối để làm lại từ đầu không?',
-        dangerNotice: 'CẢNH BÁO: Toàn bộ dữ liệu bảng thanh toán hiện tại sẽ bị xóa sạch hoàn toàn.',
+        dangerNotice: 'CẢNH BÁO: Toàn bộ dữ liệu bảng thanh toán hiện tại sẽ bị chuyển vào Thùng rác (Công tác khác) hoặc xóa khỏi giao diện.',
         confirmText: 'Đồng ý xóa toàn bộ',
       });
 
       if (!ok) {
         return;
       }
+      const actorQs = new URLSearchParams({
+        actor_ma_gv: currentAccount?.maGV || '',
+        actor_name: currentAccount?.fullName || '',
+        actor_email: currentAccount?.email || '',
+        actor_unit: currentAccount?.departmentName || '',
+      }).toString();
       try {
-        await fetch('/api/other-duties/clear?department=all', { method: 'DELETE' });
+        const res = await fetch(`/api/other-duties/clear?department=all&${actorQs}`, { method: 'DELETE' });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok && json?.message) {
+          alert(json.message);
+          return;
+        }
       } catch (err) {
         console.warn('Lỗi khi xóa toàn bộ bảng Công tác khác DB:', err);
       }
@@ -1382,7 +1453,8 @@ export default function App() {
   const handleImportTeaching = async (
     records: TeachingRecord[],
     isAppend: boolean,
-    fileName?: string
+    fileName?: string,
+    appendStrategy?: 'skip_existing' | 'upsert_existing' | 'insert_all'
   ): Promise<{ success: boolean; inserted?: number; message?: string }> => {
     const effectiveDept = importTargetDepartment || selectedDepartment;
     const effectiveSubgroup = effectiveDept === 'cong_tac_khac' ? 'khoa_quan_ly' : otherDutiesTab;
@@ -1397,12 +1469,16 @@ export default function App() {
             subgroup: effectiveSubgroup,
             target_ma_cv: importTargetDuty?.maCV,
             replace: !isAppend,
+            replace_scope: 'unit',
+            append_strategy: isAppend ? appendStrategy || 'skip_existing' : undefined,
             records,
             file_name: fileName || `Import_${importTargetDuty?.maCV || effectiveDept}.xlsx`,
             dot_id: records.find((r) => r.dotId)?.dotId,
             dot_name: currentPeriodName,
             importer_email: currentAccount?.email,
             importer_ma_gv: currentAccount?.maGV,
+            importer_name: currentAccount?.fullName,
+            importer_unit: currentAccount?.departmentName,
           }),
         });
         const json = await res.json().catch(() => ({}));
@@ -1410,7 +1486,7 @@ export default function App() {
           await fetchOtherDutiesFromDb();
           return {
             success: true,
-            inserted: Number(json.inserted) || records.length,
+            inserted: json.inserted !== undefined ? Number(json.inserted) : records.length,
             message: json.message,
           };
         }
@@ -1920,8 +1996,17 @@ export default function App() {
               <div className="shrink-0">
                 <FilterSection
                   filters={filters}
-                  onFilterChange={setFilters}
+                  onFilterChange={(nextFilters) => {
+                    setFilters(nextFilters);
+                    setCurrentPage(1);
+                  }}
                   onSearch={() => setCurrentPage(1)}
+                  subjectLabel={selectedDepartment === 'cong_tac_khac' ? 'Công việc / Mã CV' : undefined}
+                  subjectPlaceholder={
+                    selectedDepartment === 'cong_tac_khac'
+                      ? 'Nhập tên công việc hoặc mã CV...'
+                      : undefined
+                  }
                 />
               </div>
 

@@ -357,14 +357,14 @@ export const OtherDutiesScheduleReport: React.FC<OtherDutiesScheduleReportProps>
           </div>
 
           {/* INSTRUCTION NOTE */}
-          <div className="flex items-center gap-2 px-3 py-2 mb-3 bg-amber-50/90 border border-amber-200/80 rounded text-[12px] text-amber-900 print:hidden">
-            <span className="font-bold text-amber-800 shrink-0">Lưu ý:</span>
-            <span>
-              {readOnly
-                ? 'Chế độ chỉ hiển thị và kiểm tra lại số liệu Công tác khác (không chọn hoặc điều chỉnh tại đây).'
-                : 'Quý thầy cô nhập số lượng tại các ô màu vàng nhạt; khi hoàn tất ô sẽ tự động đổi màu và hệ thống tính quy chuẩn số giờ.'}
-            </span>
-          </div>
+          {!readOnly && (
+            <div className="flex items-center gap-2 px-3 py-2 mb-3 bg-amber-50/90 border border-amber-200/80 rounded text-[12px] text-amber-900 print:hidden">
+              <span className="font-bold text-amber-800 shrink-0">Lưu ý:</span>
+              <span>
+                Quý thầy cô nhập số lượng tại các ô màu vàng nhạt; khi hoàn tất ô sẽ tự động đổi màu và hệ thống tính quy chuẩn số giờ.
+              </span>
+            </div>
+          )}
 
           {/* 34-ROW TABLE */}
           <OtherDutiesSection

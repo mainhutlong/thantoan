@@ -21,12 +21,16 @@ interface FilterSectionProps {
   filters: FilterState;
   onFilterChange: (filters: FilterState) => void;
   onSearch: () => void;
+  subjectLabel?: string;
+  subjectPlaceholder?: string;
 }
 
 export const FilterSection: React.FC<FilterSectionProps> = ({
   filters,
   onFilterChange,
   onSearch,
+  subjectLabel = 'Môn giảng dạy',
+  subjectPlaceholder = 'Nhập môn giảng dạy...',
 }) => {
   const handleChange = (field: keyof FilterState, value: any) => {
     onFilterChange({
@@ -147,17 +151,17 @@ export const FilterSection: React.FC<FilterSectionProps> = ({
           />
         </div>
 
-        {/* 5. Môn giảng dạy */}
+        {/* 5. Môn giảng dạy / Công việc */}
         <div className="flex flex-col gap-1 2xl:col-span-2 min-w-0">
           <label className="text-slate-700 text-[12px] font-medium truncate">
-            Môn giảng dạy
+            {subjectLabel}
           </label>
           <input
             type="text"
             value={filters.subjectName}
             onChange={(e) => handleChange('subjectName', e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Nhập môn giảng dạy..."
+            placeholder={subjectPlaceholder}
             className="w-full h-[34px] px-2.5 border border-[#cbd5e1] rounded-lg bg-white text-slate-800 text-[12.5px] placeholder-slate-400 focus:outline-none focus:border-[#005325] focus:ring-1 focus:ring-[#005325] transition-colors"
           />
         </div>

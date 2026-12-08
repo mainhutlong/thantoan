@@ -10,6 +10,39 @@ import {
 } from 'lucide-react';
 import { TeachingRecord, AppMode, UserRole, PeriodStatus, DepartmentUnit, VbccRecord, DataQuality } from '../types';
 import { stripAcademicTitle } from '../utils/excelTemplateGenerator';
+import { useResizableColumns } from '../hooks/useResizableColumns';
+
+const DATATABLE_DEFAULT_WIDTHS: Record<string, number> = {
+  tt: 56,
+  maGV: 118,
+  hoTen: 230,
+  nckh_count: 165,
+  nckh_hours: 185,
+  exam_ca: 130,
+  exam_bai: 140,
+  exam_de: 115,
+  exam_hours: 165,
+  thesis_dt: 150,
+  thesis_hd: 150,
+  thesis_hours: 165,
+  adv_lop: 120,
+  adv_sv: 135,
+  adv_xl: 150,
+  adv_hours: 165,
+  adm_ngay: 140,
+  adm_diaban: 260,
+  adm_hours: 165,
+  other_nv: 135,
+  other_chitiet: 300,
+  other_hours: 165,
+  giang_khoa: 195,
+  giang_hv: 90,
+  giang_mon: 120,
+  giang_sv: 140,
+  giang_tiet: 135,
+  giang_gio: 160,
+  thao_tac: 90,
+};
 
 export interface ColumnFilters {
   hoTen: string;
@@ -763,6 +796,29 @@ export const DataTable: React.FC<DataTableProps> = ({
     );
   }, [sortedLecturers]);
 
+  const { getColStyle, getTotalWidth, renderResizeHandle } = useResizableColumns({
+    defaultWidths: DATATABLE_DEFAULT_WIDTHS,
+    minWidth: 52,
+    storageKey: 'tdu_datatable_col_widths_v1',
+  });
+
+  const visibleColKeys = useMemo(() => {
+    const mid = isResearch
+      ? ['nckh_count', 'nckh_hours']
+      : isExam
+      ? ['exam_ca', 'exam_bai', 'exam_de', 'exam_hours']
+      : isThesis
+      ? ['thesis_dt', 'thesis_hd', 'thesis_hours']
+      : isAdvisor
+      ? ['adv_lop', 'adv_sv', 'adv_xl', 'adv_hours']
+      : isAdmission
+      ? ['adm_ngay', 'adm_diaban', 'adm_hours']
+      : isOther
+      ? ['other_nv', 'other_chitiet', 'other_hours']
+      : ['giang_khoa', 'giang_hv', 'giang_mon', 'giang_sv', 'giang_tiet', 'giang_gio'];
+    return ['tt', 'maGV', 'hoTen', ...mid, 'thao_tac'];
+  }, [isResearch, isExam, isThesis, isAdvisor, isAdmission, isOther]);
+
   return (
     <div className="w-full min-w-0 bg-white select-none flex flex-col flex-1 h-full min-h-0 overflow-hidden">
       {/* NCKH Sub-Tabs Bar: Bài báo, Seminar, Nghiên cứu khoa học */}
@@ -839,12 +895,23 @@ export const DataTable: React.FC<DataTableProps> = ({
         id="main-datatable-scroll-container"
         className="w-full min-w-0 flex-1 min-h-0 overflow-auto relative border-t border-b border-slate-200"
       >
-        <table className="w-max min-w-full text-left border-separate border-spacing-0 font-sans">
+        <table
+          className="text-left border-separate border-spacing-0 font-sans"
+          style={{
+            tableLayout: 'fixed',
+            width: `${getTotalWidth(visibleColKeys)}px`,
+            minWidth: '100%',
+          }}
+        >
           {/* Table Header: 3 cột cố định (TT, Mã GV, Họ và tên) + Các cột số liệu tùy theo Chuyên mục */}
           <thead>
             <tr className="bg-[#f8fafc] text-[#1e293b] text-[12px] font-semibold h-[38px]">
               {/* Col 0: TT */}
-              <th className="sticky top-0 z-10 w-[54px] min-w-[54px] max-w-[54px] px-2 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] text-[#1e293b] font-semibold">
+              <th
+                data-col-key="tt"
+                style={getColStyle('tt')}
+                className="sticky top-0 z-10 px-2 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] text-[#1e293b] font-semibold overflow-hidden"
+              >
                 <div className="flex items-center justify-center gap-1">
                   <span>TT</span>
                   <button
@@ -855,28 +922,35 @@ export const DataTable: React.FC<DataTableProps> = ({
                     <RotateCw className="w-3 h-3" />
                   </button>
                 </div>
+                {renderResizeHandle('tt')}
               </th>
 
               {/* Col 1: Mã GV */}
               <th
+                data-col-key="maGV"
+                style={getColStyle('maGV')}
                 onClick={() => handleSort('maGV')}
-                className="sticky top-0 z-10 w-[115px] min-w-[115px] max-w-[115px] px-2.5 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold"
+                className="sticky top-0 z-10 px-2.5 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold overflow-hidden"
               >
-                <div className="flex items-center justify-between">
-                  <span>Mã GV</span>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate">Mã GV</span>
                   <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                 </div>
+                {renderResizeHandle('maGV')}
               </th>
 
               {/* Col 3: Họ và tên Giảng viên */}
               <th
+                data-col-key="hoTen"
+                style={getColStyle('hoTen')}
                 onClick={() => handleSort('hoTen')}
-                className="sticky top-0 z-10 min-w-[220px] px-3 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold"
+                className="sticky top-0 z-10 px-3 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold overflow-hidden"
               >
-                <div className="flex items-center justify-between">
-                  <span>Họ và tên</span>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate">Họ và tên</span>
                   <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                 </div>
+                {renderResizeHandle('hoTen')}
               </th>
 
               {/* CỘT TÙY BIẾN THEO CHUYÊN MỤC */}
@@ -884,11 +958,13 @@ export const DataTable: React.FC<DataTableProps> = ({
                 <>
                   {/* Col 4 (NCKH): Tổng số bài */}
                   <th
+                    data-col-key="nckh_count"
+                    style={getColStyle('nckh_count')}
                     onClick={() => handleSort('tongSoBaiNCKH')}
-                    className="sticky top-0 z-10 min-w-[150px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>
+                      <span className="truncate">
                         {nckhTab === 'bai_bao'
                           ? 'Số bài báo'
                           : nckhTab === 'seminar'
@@ -899,289 +975,367 @@ export const DataTable: React.FC<DataTableProps> = ({
                       </span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('nckh_count')}
                   </th>
 
                   {/* Col 5 (NCKH): Tổng số tiết quy đổi */}
                   <th
+                    data-col-key="nckh_hours"
+                    style={getColStyle('nckh_hours')}
                     onClick={() => handleSort('tongSoTietQuyDoiNCKH')}
-                    className="sticky top-0 z-10 min-w-[180px] px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Tổng số tiết quy đổi</span>
+                      <span className="truncate">Tổng số tiết quy đổi</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('nckh_hours')}
                   </th>
                 </>
               ) : isExam ? (
                 <>
                   {/* Col 4 (Khảo thí): Số ca coi thi */}
                   <th
+                    data-col-key="exam_ca"
+                    style={getColStyle('exam_ca')}
                     onClick={() => handleSort('soCaCoiThi')}
-                    className="sticky top-0 z-10 min-w-[125px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Số ca coi thi</span>
+                      <span className="truncate">Số ca coi thi</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('exam_ca')}
                   </th>
 
                   {/* Col 5 (Khảo thí): Số bài chấm thi */}
                   <th
+                    data-col-key="exam_bai"
+                    style={getColStyle('exam_bai')}
                     onClick={() => handleSort('soBaiChamThi')}
-                    className="sticky top-0 z-10 min-w-[135px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Số bài chấm thi</span>
+                      <span className="truncate">Số bài chấm thi</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('exam_bai')}
                   </th>
 
                   {/* Col 6 (Khảo thí): Số đề ra */}
                   <th
+                    data-col-key="exam_de"
+                    style={getColStyle('exam_de')}
                     onClick={() => handleSort('soDeRa')}
-                    className="sticky top-0 z-10 min-w-[110px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Số đề ra</span>
+                      <span className="truncate">Số đề ra</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('exam_de')}
                   </th>
 
                   {/* Col 7 (Khảo thí): Tổng số tiết quy đổi */}
                   <th
+                    data-col-key="exam_hours"
+                    style={getColStyle('exam_hours')}
                     onClick={() => handleSort('tongTietQCKhaoThi')}
-                    className="sticky top-0 z-10 min-w-[160px] px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Tổng số tiết quy đổi</span>
+                      <span className="truncate">Tổng số tiết quy đổi</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('exam_hours')}
                   </th>
                 </>
               ) : isThesis ? (
                 <>
                   {/* Col 4 (Đồ án): Số đề tài / SV hướng dẫn */}
                   <th
+                    data-col-key="thesis_dt"
+                    style={getColStyle('thesis_dt')}
                     onClick={() => handleSort('soDeTaiHuongDan')}
-                    className="sticky top-0 z-10 min-w-[145px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Số đề tài/SV</span>
+                      <span className="truncate">Số đề tài/SV</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('thesis_dt')}
                   </th>
 
                   {/* Col 5 (Đồ án): Số lượt chấm / Hội đồng */}
                   <th
+                    data-col-key="thesis_hd"
+                    style={getColStyle('thesis_hd')}
                     onClick={() => handleSort('soLuotChamHoiDong')}
-                    className="sticky top-0 z-10 min-w-[145px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Số lượt chấm/HĐ</span>
+                      <span className="truncate">Số lượt chấm/HĐ</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('thesis_hd')}
                   </th>
 
                   {/* Col 6 (Đồ án): Tổng số tiết quy đổi */}
                   <th
+                    data-col-key="thesis_hours"
+                    style={getColStyle('thesis_hours')}
                     onClick={() => handleSort('tongTietQCDoAn')}
-                    className="sticky top-0 z-10 min-w-[160px] px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Tổng số tiết quy đổi</span>
+                      <span className="truncate">Tổng số tiết quy đổi</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('thesis_hours')}
                   </th>
                 </>
               ) : isAdvisor ? (
                 <>
                   {/* Col 4 (CVHT): Số lớp CVHT */}
                   <th
+                    data-col-key="adv_lop"
+                    style={getColStyle('adv_lop')}
                     onClick={() => handleSort('soLopCVHT')}
-                    className="sticky top-0 z-10 min-w-[115px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Số lớp CVHT</span>
+                      <span className="truncate">Số lớp CVHT</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('adv_lop')}
                   </th>
 
                   {/* Col 5 (CVHT): Tổng số sinh viên */}
                   <th
+                    data-col-key="adv_sv"
+                    style={getColStyle('adv_sv')}
                     onClick={() => handleSort('tongSoSVCVHT')}
-                    className="sticky top-0 z-10 min-w-[130px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Tổng số sinh viên</span>
+                      <span className="truncate">Tổng số sinh viên</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('adv_sv')}
                   </th>
 
                   {/* Col 6 (CVHT): Xếp loại CVHT */}
                   <th
+                    data-col-key="adv_xl"
+                    style={getColStyle('adv_xl')}
                     onClick={() => handleSort('xepLoaiCVHT')}
-                    className="sticky top-0 z-10 min-w-[145px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Xếp loại CVHT</span>
+                      <span className="truncate">Xếp loại CVHT</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('adv_xl')}
                   </th>
 
                   {/* Col 7 (CVHT): Tổng số tiết quy đổi */}
                   <th
+                    data-col-key="adv_hours"
+                    style={getColStyle('adv_hours')}
                     onClick={() => handleSort('tongTietQCCVHT')}
-                    className="sticky top-0 z-10 min-w-[160px] px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Tổng số tiết quy đổi</span>
+                      <span className="truncate">Tổng số tiết quy đổi</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('adv_hours')}
                   </th>
                 </>
               ) : isAdmission ? (
                 <>
                   {/* Col 4 (Tuyển sinh): Số ngày công tác */}
                   <th
+                    data-col-key="adm_ngay"
+                    style={getColStyle('adm_ngay')}
                     onClick={() => handleSort('soNgayCongTac')}
-                    className="sticky top-0 z-10 min-w-[135px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Số ngày công tác</span>
+                      <span className="truncate">Số ngày công tác</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('adm_ngay')}
                   </th>
 
                   {/* Col 5 (Tuyển sinh): Địa bàn / Trường THPT */}
                   <th
+                    data-col-key="adm_diaban"
+                    style={getColStyle('adm_diaban')}
                     onClick={() => handleSort('diaBanTuyenSinh')}
-                    className="sticky top-0 z-10 min-w-[240px] px-3 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
-                    <div className="flex items-center justify-between">
-                      <span>Địa bàn / Trường THPT</span>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate">Địa bàn / Trường THPT</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('adm_diaban')}
                   </th>
 
                   {/* Col 6 (Tuyển sinh): Tổng số tiết quy đổi */}
                   <th
+                    data-col-key="adm_hours"
+                    style={getColStyle('adm_hours')}
                     onClick={() => handleSort('tongTietQCTuyenSinh')}
-                    className="sticky top-0 z-10 min-w-[160px] px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Tổng số tiết quy đổi</span>
+                      <span className="truncate">Tổng số tiết quy đổi</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('adm_hours')}
                   </th>
                 </>
               ) : isOther ? (
                 <>
                   {/* Col 4 (Kiêm nhiệm & ĐBCL): Số nhiệm vụ */}
                   <th
+                    data-col-key="other_nv"
+                    style={getColStyle('other_nv')}
                     onClick={() => handleSort('soNhiemVuKiemNhiem')}
-                    className="sticky top-0 z-10 min-w-[130px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Số nhiệm vụ</span>
+                      <span className="truncate">Số nhiệm vụ</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('other_nv')}
                   </th>
 
                   {/* Col 5 (Kiêm nhiệm & ĐBCL): Nhiệm vụ chính */}
                   <th
+                    data-col-key="other_chitiet"
+                    style={getColStyle('other_chitiet')}
                     onClick={() => handleSort('chiTietNhiemVu')}
-                    className="sticky top-0 z-10 min-w-[240px] px-3 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
-                    <div className="flex items-center justify-between">
-                      <span>Nhiệm vụ chính</span>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate">Nhiệm vụ chính</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('other_chitiet')}
                   </th>
 
                   {/* Col 6 (Kiêm nhiệm & ĐBCL): Tổng số tiết quy đổi */}
                   <th
+                    data-col-key="other_hours"
+                    style={getColStyle('other_hours')}
                     onClick={() => handleSort('tongTietQCKiemNhiem')}
-                    className="sticky top-0 z-10 min-w-[160px] px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Tổng số tiết quy đổi</span>
+                      <span className="truncate">Tổng số tiết quy đổi</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('other_hours')}
                   </th>
                 </>
               ) : (
                 <>
                   {/* Col 4 (Giờ giảng): Khoa / Bộ môn */}
                   <th
+                    data-col-key="giang_khoa"
+                    style={getColStyle('giang_khoa')}
                     onClick={() => handleSort('khoaBoMon')}
-                    className="sticky top-0 z-10 min-w-[170px] px-3 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
-                    <div className="flex items-center justify-between">
-                      <span>Khoa / Bộ môn</span>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate">Khoa / Bộ môn</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('giang_khoa')}
                   </th>
 
                   {/* Col 5 (Giờ giảng): Học vị */}
                   <th
+                    data-col-key="giang_hv"
+                    style={getColStyle('giang_hv')}
                     onClick={() => handleSort('hocHamHocVi')}
-                    className="sticky top-0 z-10 w-[85px] min-w-[85px] px-2 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-2 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Học vị</span>
+                      <span className="truncate">Học vị</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('giang_hv')}
                   </th>
 
                   {/* Col 6 (Giờ giảng): Tổng số môn */}
                   <th
+                    data-col-key="giang_mon"
+                    style={getColStyle('giang_mon')}
                     onClick={() => handleSort('tongSoMon')}
-                    className="sticky top-0 z-10 min-w-[110px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Tổng số môn</span>
+                      <span className="truncate">Tổng số môn</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('giang_mon')}
                   </th>
 
                   {/* Col 7 (Giờ giảng): Tổng số sinh viên */}
                   <th
+                    data-col-key="giang_sv"
+                    style={getColStyle('giang_sv')}
                     onClick={() => handleSort('tongSoSinhVien')}
-                    className="sticky top-0 z-10 min-w-[130px] px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-center border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-center gap-1">
-                      <span>Tổng số sinh viên</span>
+                      <span className="truncate">Tổng số sinh viên</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('giang_sv')}
                   </th>
 
                   {/* Col 8 (Giờ giảng): Tổng số tiết */}
                   <th
+                    data-col-key="giang_tiet"
+                    style={getColStyle('giang_tiet')}
                     onClick={() => handleSort('tongSoTiet')}
-                    className="sticky top-0 z-10 min-w-[130px] px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Tổng số tiết</span>
+                      <span className="truncate">Tổng số tiết</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('giang_tiet')}
                   </th>
 
                   {/* Col 9 (Giờ giảng): Tổng giờ giảng dạy */}
                   <th
+                    data-col-key="giang_gio"
+                    style={getColStyle('giang_gio')}
                     onClick={() => handleSort('tongGioGiangDay')}
-                    className="sticky top-0 z-10 min-w-[150px] px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap"
+                    className="sticky top-0 z-10 px-3 text-right border-b border-r border-[#cbd5e1] bg-[#f8fafc] cursor-pointer hover:bg-slate-200/60 transition-colors text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
                   >
                     <div className="flex items-center justify-end gap-1">
-                      <span>Tổng giờ giảng dạy</span>
+                      <span className="truncate">Tổng giờ giảng dạy</span>
                       <ArrowUpDown className="w-3 h-3 text-[#1e293b] shrink-0" />
                     </div>
+                    {renderResizeHandle('giang_gio')}
                   </th>
                 </>
               )}
 
               {/* Col Thao tác */}
-              <th className="sticky top-0 z-10 w-[84px] min-w-[84px] px-2 border-b border-[#cbd5e1] bg-[#f8fafc] text-center text-[#1e293b] font-semibold whitespace-nowrap">
-                Thao tác
+              <th
+                data-col-key="thao_tac"
+                style={getColStyle('thao_tac')}
+                className="sticky top-0 z-10 px-2 border-b border-[#cbd5e1] bg-[#f8fafc] text-center text-[#1e293b] font-semibold whitespace-nowrap overflow-hidden"
+              >
+                <span className="truncate block">Thao tác</span>
+                {renderResizeHandle('thao_tac')}
               </th>
             </tr>
           </thead>
@@ -1196,7 +1350,7 @@ export const DataTable: React.FC<DataTableProps> = ({
               >
                 {/* Col 0: Hủy và Lưu */}
                 <td
-                  className="w-[54px] min-w-[54px] max-w-[54px] px-0.5 py-1 text-center border-b border-r border-slate-200 bg-white"
+                  className="px-0.5 py-1 text-center border-b border-r border-slate-200 bg-white overflow-hidden"
                 >
                   <div className="flex items-center justify-center gap-1">
                     {onCancelAddInline && (
@@ -1221,7 +1375,7 @@ export const DataTable: React.FC<DataTableProps> = ({
                 </td>
 
                 {/* Col 1: Mã GV */}
-                <td className="w-[115px] min-w-[115px] max-w-[115px] p-1 border-b border-r border-slate-200 bg-white">
+                <td className="p-1 border-b border-r border-slate-200 bg-white overflow-hidden">
                   <input
                     type="text"
                     list="lecturers-datalist"
@@ -1588,18 +1742,18 @@ export const DataTable: React.FC<DataTableProps> = ({
                     }`}
                   >
                     {/* Col 0: TT */}
-                    <td className="w-[54px] min-w-[54px] max-w-[54px] px-2 text-center font-mono text-slate-500 border-b border-r border-[#e2e8f0] whitespace-nowrap">
+                    <td className="px-2 text-center font-mono text-slate-500 border-b border-r border-[#e2e8f0] whitespace-nowrap overflow-hidden">
                       {index + 1}
                     </td>
 
                     {/* Col 1: Mã GV */}
-                    <td className="w-[115px] min-w-[115px] max-w-[115px] px-2.5 font-mono font-medium text-slate-700 border-b border-r border-[#e2e8f0] whitespace-nowrap">
+                    <td className="px-2.5 font-mono font-medium text-slate-700 border-b border-r border-[#e2e8f0] whitespace-nowrap overflow-hidden text-ellipsis">
                       {lecturer.maGV || '—'}
                     </td>
 
                     {/* Col 3: Họ và tên Giảng viên */}
-                    <td className="min-w-[220px] px-3 text-slate-700 border-b border-r border-[#e2e8f0] whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
+                    <td className="px-3 text-slate-700 border-b border-r border-[#e2e8f0] whitespace-nowrap overflow-hidden">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <button
                           onClick={() => {
                             if (onViewRecordDetail && lecturer.primaryRecord) {
@@ -1724,8 +1878,8 @@ export const DataTable: React.FC<DataTableProps> = ({
                         </td>
 
                         {/* Col 5 (Tuyển sinh): Địa bàn / Trường THPT */}
-                        <td className="px-3 text-slate-700 border-b border-r border-[#f1f5f9] whitespace-nowrap">
-                          <span className="truncate block max-w-[230px]" title={lecturer.diaBanTuyenSinh}>
+                        <td className="px-3 text-slate-700 border-b border-r border-[#f1f5f9] whitespace-nowrap overflow-hidden">
+                          <span className="truncate block max-w-full" title={lecturer.diaBanTuyenSinh}>
                             {lecturer.diaBanTuyenSinh}
                           </span>
                         </td>
@@ -1745,8 +1899,8 @@ export const DataTable: React.FC<DataTableProps> = ({
                         </td>
 
                         {/* Col 5 (Kiêm nhiệm): Nhiệm vụ chính */}
-                        <td className="px-3 text-slate-700 border-b border-r border-[#f1f5f9] whitespace-nowrap">
-                          <span className="truncate block max-w-[230px]" title={lecturer.chiTietNhiemVu}>
+                        <td className="px-3 text-slate-700 border-b border-r border-[#f1f5f9] whitespace-nowrap overflow-hidden">
+                          <span className="truncate block max-w-full" title={lecturer.chiTietNhiemVu}>
                             {lecturer.chiTietNhiemVu}
                           </span>
                         </td>
@@ -1759,14 +1913,14 @@ export const DataTable: React.FC<DataTableProps> = ({
                     ) : (
                       <>
                         {/* Col 4 (Giờ giảng): Khoa / Bộ môn */}
-                        <td className="min-w-[170px] px-3 text-slate-700 border-b border-r border-[#f1f5f9] whitespace-nowrap">
-                          <span className="truncate block max-w-[200px]" title={lecturer.khoaBoMon || 'Khoa Công nghệ thông tin'}>
+                        <td className="px-3 text-slate-700 border-b border-r border-[#f1f5f9] whitespace-nowrap overflow-hidden">
+                          <span className="truncate block max-w-full" title={lecturer.khoaBoMon || 'Khoa Công nghệ thông tin'}>
                             {lecturer.khoaBoMon || 'Khoa Công nghệ thông tin'}
                           </span>
                         </td>
 
                         {/* Col 5 (Giờ giảng): Học vị */}
-                        <td className="w-[85px] min-w-[85px] px-2 text-center font-medium text-slate-700 border-b border-r border-[#f1f5f9] whitespace-nowrap">
+                        <td className="px-2 text-center font-medium text-slate-700 border-b border-r border-[#f1f5f9] whitespace-nowrap overflow-hidden">
                           <span className="inline-flex items-center justify-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11.5px]">
                             {lecturer.hocHamHocVi || 'ThS'}
                           </span>
@@ -1799,7 +1953,7 @@ export const DataTable: React.FC<DataTableProps> = ({
                     )}
 
                     {/* Col Thao tác */}
-                    <td className="w-[84px] min-w-[84px] px-2 text-center border-b border-[#f1f5f9] whitespace-nowrap">
+                    <td className="px-2 text-center border-b border-[#f1f5f9] whitespace-nowrap overflow-hidden">
                       <div className="flex items-center justify-center gap-1.5 py-1">
                         {/* 1. Xem chi tiết (Bảng kê chuẩn) */}
                         <button

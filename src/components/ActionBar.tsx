@@ -35,7 +35,7 @@ interface ActionBarProps {
   onClearData: () => void;
   selectedDepartment: DepartmentUnit;
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
-  otherDutiesTab?: 'tong_quan' | 'mau_import' | 'xem_chi_tiet';
+  otherDutiesTab?: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' | 'nhat_ky';
   templateFacultyLabel?: string;
 }
 
@@ -130,8 +130,15 @@ export const ActionBar: React.FC<ActionBarProps> = ({
             templateName: 'Công tác khác',
           };
         }
+        if (otherDutiesTab === 'nhat_ky') {
+          return {
+            title: 'Nhật ký hệ thống phân hệ Công tác khác — Theo dõi upload, chỉnh sửa, xóa & đối soát chỗ thay đổi',
+            badge: 'Nhật ký hệ thống',
+            templateName: 'Công tác khác',
+          };
+        }
         return {
-          title: 'Thống kê tiến độ hoàn thiện Công tác khác theo từng Mã công việc',
+          title: 'Thống kê số liệu Công tác khác thực tế phát sinh theo Mã công việc và Đơn vị',
           badge: 'Thống kê Công tác khác',
           templateName: 'Công tác khác',
         };
@@ -146,7 +153,9 @@ export const ActionBar: React.FC<ActionBarProps> = ({
 
   const deptInfo = getDepartmentInfo();
   const templateFileName = getDepartmentTemplateFileName(selectedDepartment, nckhTab);
-  const isOtherGeneralView = selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'tong_quan';
+  const isOtherGeneralView =
+    selectedDepartment === 'cong_tac_khac' &&
+    (otherDutiesTab === 'tong_quan' || otherDutiesTab === 'nhat_ky');
   const isOtherDetailReadOnly = selectedDepartment === 'cong_tac_khac' && otherDutiesTab === 'xem_chi_tiet';
   const hideMutationActions = isOtherGeneralView || isOtherDetailReadOnly;
 

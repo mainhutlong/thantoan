@@ -116,7 +116,9 @@ export function buildOtherDutiesRowsFromRecords(
 
     // 2. Xác định STT / Mã CV tương ứng trong 25 dòng đầu
     let targetIdx = -1;
-    if (rawCode === 'CTHK') {
+    if (rawCode === 'CTHK_SDH') {
+      targetIdx = 4;
+    } else if (rawCode === 'CTHK') {
       const ctx = `${rec.tenHocPhan || ''} ${rec.loaiHoatDong || ''} ${rec.khoaBoMon || ''}`.toLowerCase();
       targetIdx = ctx.includes('sau đại học') || ctx.includes('sau dh') || ctx.includes('sđh') ? 4 : 3;
     } else if (rawCode) {
@@ -348,14 +350,7 @@ export const OtherDutiesSection: React.FC<OtherDutiesSectionProps> = ({
   };
 
   return (
-    <div className="w-full mt-6">
-      {/* SECTION HEADER: B. CÔNG TÁC KHÁC */}
-      <div className="border-t-2 border-black pt-1 mb-0.5">
-        <h3 className="text-[13px] font-bold text-red-600 uppercase tracking-wide">
-          B. CÔNG TÁC KHÁC
-        </h3>
-      </div>
-
+    <div className="w-full mt-2">
       <div className="w-full border-t border-black overflow-x-auto">
         <table className="w-full border-collapse border border-black text-[11px] leading-tight font-sans">
           <thead>
@@ -580,19 +575,26 @@ export const OtherDutiesSection: React.FC<OtherDutiesSectionProps> = ({
               );
             })}
 
-            {/* FOOTER ROW: TỔNG SỐ GIỜ CÔNG TÁC KHÁC */}
-            <tr className="bg-white font-bold h-[28px]">
-              <td colSpan={Boolean(onToggleSelectRow) ? 9 : 8} className="px-2 py-1 text-center font-bold text-blue-700 border border-black text-[12px]">
-                Tổng số giờ công tác khác (B)
+          </tbody>
+
+          {/* FOOTER ROW: TỔNG SỐ GIỜ CÔNG TÁC KHÁC */}
+          <tfoot>
+            <tr className="bg-slate-50 font-bold h-[30px]">
+              <td colSpan={Boolean(onToggleSelectRow) ? 9 : 8} className="px-2 py-1 text-center border border-black text-[12px]">
+                <span className="font-bold text-blue-700">
+                  Tổng số giờ công tác khác
+                </span>
               </td>
-              <td className="px-1 py-1 text-center font-bold text-red-600 border border-black text-[12px]">
-                {totalOtherHours > 0
-                  ? totalOtherHours.toFixed(totalOtherHours % 1 === 0 ? 0 : 2).replace('.', ',')
-                  : '-'}
+              <td className="px-1 py-1 text-center border border-black text-[12px]">
+                <span className="font-bold text-red-600 tabular-nums">
+                  {totalOtherHours > 0
+                    ? totalOtherHours.toFixed(totalOtherHours % 1 === 0 ? 0 : 2).replace('.', ',')
+                    : '-'}
+                </span>
               </td>
               <td className="px-1 py-1 text-center border border-black bg-white"></td>
             </tr>
-          </tbody>
+          </tfoot>
         </table>
       </div>
     </div>

@@ -32,7 +32,7 @@ export interface EffectiveUserScope {
   // Trang mặc định ngay khi đăng nhập thành công
   defaultSidebarItem: string;
   defaultDepartment: DepartmentUnit;
-  defaultOtherDutiesTab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet';
+  defaultOtherDutiesTab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' | 'nhat_ky';
 }
 
 const isUserInCustomAdminStorage = (email: string, staffCode: string): boolean => {
@@ -233,7 +233,7 @@ export const resolveEffectiveUserScope = (
 
   let defaultSidebarItem = 'trang_chu';
   let defaultDepartment: DepartmentUnit = 'dao_tao';
-  let defaultOtherDutiesTab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' = 'xem_chi_tiet';
+  let defaultOtherDutiesTab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' | 'nhat_ky' = 'xem_chi_tiet';
 
   if (isDaoTao) {
     defaultSidebarItem = 'ke_khai_upload';
