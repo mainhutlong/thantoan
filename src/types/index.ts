@@ -161,6 +161,7 @@ export interface TeachingRecord {
 
   // 8. Import metadata
   importerEmail?: string;
+  importerMaGV?: string;
   importerName?: string;
   importFileName?: string;
   importTime?: string;

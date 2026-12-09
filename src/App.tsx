@@ -34,7 +34,7 @@ import { OtherDutiesScheduleReport } from './components/OtherDutiesScheduleRepor
 import { downloadDepartmentExcelTemplateLive, downloadJobDutyExcelTemplateLive, exportDepartmentDataExcel, saveWorkbookToFile } from './utils/excelTemplateGenerator';
 import { JobDutyItem } from './data/jobDutyCatalog';
 import { findOrganizationUnit, normalizeOrgString } from './data/personnelCatalog';
-import { resolveEffectiveUserScope } from './utils/rolePermissions';
+import { matchesOtherDutyAccountScope, resolveEffectiveUserScope } from './utils/rolePermissions';
 import { SystemUsersPage } from './components/SystemUsersPage';
 import { SystemRoleGroupPage } from './components/SystemRoleGroupPage';
 import { SystemConfigPage, DEFAULT_PERIODS } from './components/SystemConfigPage';
@@ -351,6 +351,11 @@ export default function App() {
     )
   );
 
+  const currentUserScope = useMemo(
+    () => resolveEffectiveUserScope(currentAccount, currentRole),
+    [currentAccount, currentRole]
+  );
+
   // Sync Other Duties data from MySQL DB API (thanh_toan_cong_tac_khac)
   const fetchOtherDutiesFromDb = useCallback(async () => {
     try {
@@ -404,6 +409,7 @@ export default function App() {
             namHoc: row.dot_nam_hoc || undefined,
             ghiChuThongTin: row.ghi_chu || undefined,
             importerEmail: row.importer_email || undefined,
+            importerMaGV: row.importer_ma_gv || undefined,
             importerName: row.importer_name || undefined,
             importFileName: row.import_file_name || undefined,
             importTime: row.import_time || undefined,
@@ -837,18 +843,22 @@ export default function App() {
     const isAdvisorCode = code === 'CVHT';
 
     if (selectedDepartment === 'khao_thi') {
-      return item.phongBanQuanLy === 'khao_thi' || (item.phongBanQuanLy === 'cong_tac_khac' && isExamCode);
+      const inDept = item.phongBanQuanLy === 'khao_thi' || (item.phongBanQuanLy === 'cong_tac_khac' && isExamCode);
+      return inDept && matchesOtherDutyAccountScope(item, currentAccount, currentUserScope);
     }
     if (selectedDepartment === 'tuyen_sinh') {
-      return item.phongBanQuanLy === 'tuyen_sinh' || (item.phongBanQuanLy === 'cong_tac_khac' && isAdmissionCode);
+      const inDept = item.phongBanQuanLy === 'tuyen_sinh' || (item.phongBanQuanLy === 'cong_tac_khac' && isAdmissionCode);
+      return inDept && matchesOtherDutyAccountScope(item, currentAccount, currentUserScope);
     }
     if (selectedDepartment === 'co_van_hoc_tap') {
-      return item.phongBanQuanLy === 'co_van_hoc_tap' || (item.phongBanQuanLy === 'cong_tac_khac' && isAdvisorCode);
+      const inDept = item.phongBanQuanLy === 'co_van_hoc_tap' || (item.phongBanQuanLy === 'cong_tac_khac' && isAdvisorCode);
+      return inDept && matchesOtherDutyAccountScope(item, currentAccount, currentUserScope);
     }
     if (selectedDepartment === 'cong_tac_khac') {
-      return ['cong_tac_khac', 'khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an'].includes(
+      const inOtherGroup = ['cong_tac_khac', 'khao_thi', 'tuyen_sinh', 'co_van_hoc_tap', 'do_an'].includes(
         item.phongBanQuanLy
       );
+      return inOtherGroup && matchesOtherDutyAccountScope(item, currentAccount, currentUserScope);
     }
 
     return item.phongBanQuanLy === selectedDepartment;
@@ -975,7 +985,7 @@ export default function App() {
       }
       return true;
     });
-  }, [teachingList, selectedDepartment, otherDutiesTab, nckhTab, filters, columnFilters]);
+  }, [teachingList, selectedDepartment, otherDutiesTab, nckhTab, filters, columnFilters, currentAccount, currentUserScope]);
 
   // Compute summary stats
   const totalQCHours = useMemo(() => {
@@ -1454,7 +1464,8 @@ export default function App() {
     records: TeachingRecord[],
     isAppend: boolean,
     fileName?: string,
-    appendStrategy?: 'skip_existing' | 'upsert_existing' | 'insert_all'
+    appendStrategy?: 'skip_existing' | 'upsert_existing' | 'insert_all',
+    replaceScope?: 'matched' | 'unit'
   ): Promise<{ success: boolean; inserted?: number; message?: string }> => {
     const effectiveDept = importTargetDepartment || selectedDepartment;
     const effectiveSubgroup = effectiveDept === 'cong_tac_khac' ? 'khoa_quan_ly' : otherDutiesTab;
@@ -1469,7 +1480,7 @@ export default function App() {
             subgroup: effectiveSubgroup,
             target_ma_cv: importTargetDuty?.maCV,
             replace: !isAppend,
-            replace_scope: 'unit',
+            replace_scope: replaceScope || 'matched',
             append_strategy: isAppend ? appendStrategy || 'skip_existing' : undefined,
             records,
             file_name: fileName || `Import_${importTargetDuty?.maCV || effectiveDept}.xlsx`,
@@ -2046,6 +2057,20 @@ export default function App() {
                 />
               </div>
 
+              {/* Scope badge for Tổng quan Công tác khác when filtered by logged-in importer */}
+              {selectedDepartment === 'cong_tac_khac' && !currentUserScope.canViewOtherTongQuat && (
+                <div className="mx-3 mt-2 px-3 py-1.5 rounded-lg bg-blue-50/90 border border-blue-200 text-blue-900 text-[12px] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <div>
+                    <span className="font-semibold">Phạm vi hiển thị theo phân quyền:</span> Chỉ hiển thị các dữ liệu{' '}
+                    <span className="font-semibold">{currentAccount?.fullName || 'tài khoản này'}</span>{' '}
+                    ({currentAccount?.maGV || currentAccount?.email}) đã import trong phân hệ được phân công.
+                  </div>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-white border border-blue-200 text-blue-800">
+                    {filteredTeaching.length} dòng
+                  </span>
+                </div>
+              )}
+
               {/* Inline save notification banner */}
               {inlineNotice && (
                 <div className="mx-3 mt-2 mb-1 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-300 text-[#005325] text-[12px] flex items-center justify-between animate-fadeIn shrink-0">
@@ -2169,6 +2194,7 @@ export default function App() {
         nckhTab={nckhTab}
         targetFaculty={resolvedTemplateFaculty}
         targetJobDuty={importTargetDuty}
+        periodStatus={periodStatus}
       />
 
       {/* Official Acceptance & Payment Minutes Modal */}

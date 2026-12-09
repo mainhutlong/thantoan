@@ -110,6 +110,12 @@ async function ensureUploadLogColumns(connOrPool: any): Promise<boolean> {
     if (!colMap.has('thay_doi_json')) {
       alterStatements.push('ADD COLUMN thay_doi_json LONGTEXT DEFAULT NULL AFTER chi_tiet_json');
     }
+    if (!colMap.has('hoan_tac_json')) {
+      alterStatements.push('ADD COLUMN hoan_tac_json LONGTEXT DEFAULT NULL AFTER thay_doi_json');
+    }
+    if (!colMap.has('da_hoan_tac')) {
+      alterStatements.push('ADD COLUMN da_hoan_tac TINYINT(1) NOT NULL DEFAULT 0 AFTER hoan_tac_json');
+    }
     if (colMap.get('ghi_chu') === 'varchar(255)') {
       alterStatements.push('MODIFY COLUMN ghi_chu VARCHAR(500) DEFAULT NULL');
     }
@@ -563,6 +569,23 @@ async function resolveActorInfo(
   };
 }
 
+function buildDutyMatchKey(maGV: string, maCV: string, donVi: string, lopCvht?: string | null): string {
+  const code = String(maCV || '').trim().toUpperCase();
+  const lop = code === 'CVHT' ? String(lopCvht || '').trim().toUpperCase() : '';
+  return [
+    String(maGV || '').trim().toUpperCase(),
+    code,
+    String(donVi || '').trim().toLowerCase(),
+    lop,
+  ].join('|');
+}
+
+function buildDutyLegacyKey(maGV: string, maCV: string, lopCvht?: string | null): string {
+  const code = String(maCV || '').trim().toUpperCase();
+  const lop = code === 'CVHT' ? String(lopCvht || '').trim().toUpperCase() : '';
+  return [String(maGV || '').trim().toUpperCase(), code, lop].join('|');
+}
+
 async function insertAuditLogEntry(
   conn: any,
   hasUploadLogCols: boolean,
@@ -577,6 +600,7 @@ async function insertAuditLogEntry(
     ghiChu: string;
     chiTiet: any[];
     thayDoi: LogChangeEntry[];
+    hoanTac?: any;
   }
 ): Promise<number | null> {
   if (!params.actor.nguoiImportId) return null;
@@ -586,8 +610,8 @@ async function insertAuditLogEntry(
          dot_id, phan_he, ma_cong_viec, loai_hanh_dong, ten_file_goc,
          so_dong_hop_le, so_dong_loi, tong_gio_qc,
          nguoi_import_id, ma_nguoi_thuc_hien, ten_nguoi_thuc_hien, email_nguoi_thuc_hien, don_vi_thuc_hien, don_vi_id,
-         ghi_chu, chi_tiet_json, thay_doi_json
-       ) VALUES (?, 'CONG_TAC_KHAC', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ghi_chu, chi_tiet_json, thay_doi_json, hoan_tac_json, da_hoan_tac
+       ) VALUES (?, 'CONG_TAC_KHAC', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
       [
         params.dotId,
         params.maCongViec.slice(0, 100) || null,
@@ -604,6 +628,7 @@ async function insertAuditLogEntry(
         params.ghiChu.slice(0, 500),
         JSON.stringify(params.chiTiet || []),
         JSON.stringify(params.thayDoi || []),
+        params.hoanTac ? JSON.stringify(params.hoanTac) : null,
       ]
     );
     return Number(impRes.insertId);
@@ -749,6 +774,7 @@ router.get('/', async (req, res) => {
   try {
     const { department, subgroup } = req.query as Record<string, string | undefined>;
     const hasSoftDelete = await ensureSoftDeleteColumns(pool);
+    const hasLogCols = await ensureUploadLogColumns(pool);
     const scope = buildScopeCondition(department, subgroup);
 
     const [rows]: any = await pool.query(
@@ -764,8 +790,11 @@ router.get('/', async (req, res) => {
               d.don_vi_quan_ly AS dm_don_vi_quan_ly,
               imp.ten_file_goc AS import_file_name,
               imp.thoi_gian_import AS import_time,
-              imp_u.email AS importer_email,
-              imp_u.ho_ten AS importer_name
+              ${
+                hasLogCols
+                  ? "COALESCE(NULLIF(imp.email_nguoi_thuc_hien, ''), imp_u.email) AS importer_email,\n              COALESCE(NULLIF(imp.ma_nguoi_thuc_hien, ''), imp_u.ma_nhan_su) AS importer_ma_gv,\n              COALESCE(NULLIF(imp.ten_nguoi_thuc_hien, ''), imp_u.ho_ten) AS importer_name"
+                  : 'imp_u.email AS importer_email,\n              imp_u.ma_nhan_su AS importer_ma_gv,\n              imp_u.ho_ten AS importer_name'
+              }
        FROM thanh_toan_cong_tac_khac t
        LEFT JOIN dot_thanh_toan dt ON t.dot_id = dt.id
        LEFT JOIN dm_cong_tac_khac d ON t.ma_cong_viec = d.ma_cong_viec
@@ -945,6 +974,22 @@ router.get('/upload-logs', async (req, res) => {
       const emailNguoi = String((hasLogCols ? log.email_nguoi_thuc_hien : '') || log.importer_email || '').trim();
       const donViNguoi = String((hasLogCols ? log.don_vi_thuc_hien : '') || log.importer_unit || '').trim();
 
+      let canRollback = false;
+      const isRolledBack = Boolean(hasLogCols && Number(log.da_hoan_tac) === 1);
+      if (hasLogCols && !isRolledBack && log.hoan_tac_json && (loaiHanhDong === 'REIMPORT_UPDATE' || loaiHanhDong === 'EDIT_ROW')) {
+        try {
+          const rb = JSON.parse(log.hoan_tac_json);
+          if (
+            rb &&
+            ((Array.isArray(rb.updatedRows) && rb.updatedRows.length > 0) ||
+              (Array.isArray(rb.insertedIds) && rb.insertedIds.length > 0) ||
+              (Array.isArray(rb.softDeletedIds) && rb.softDeletedIds.length > 0))
+          ) {
+            canRollback = true;
+          }
+        } catch {}
+      }
+
       result.push({
         id: Number(log.id),
         dotId: Number(log.dot_id) || 1,
@@ -962,6 +1007,8 @@ router.get('/upload-logs', async (req, res) => {
         activeCount,
         restorableCount,
         isDeleted,
+        canRollback,
+        isRolledBack,
         tongGioQC: Number(log.tong_gio_qc) || 0,
         noiDung:
           log.ghi_chu ||
@@ -1083,10 +1130,15 @@ router.post('/batch-import', async (req, res) => {
       };
     });
 
-    // Nếu ở chế độ ghi đè (replace = true): mặc định chỉ ghi đè theo từng Đơn vị/Khoa có trong file (tránh xóa nhầm Khoa khác)
-    // và luôn bảo vệ các dòng đã duyệt thanh toán (DA_DUYET). Đồng thời chụp dữ liệu cũ để ghi log chỗ thay đổi.
+    const isMatchedOverwrite = Boolean(replace && replace_scope === 'matched');
+    const isUpsertMode = isMatchedOverwrite || (!replace && append_strategy === 'upsert_existing');
+
+    // Nếu ở chế độ ghi đè toàn đơn vị (replace = true && replace_scope !== 'matched'):
+    // soft-delete các dòng chưa duyệt của đơn vị trong file trước khi insert lại.
+    // Nếu replace_scope === 'matched': chỉ đè lên các dòng trùng và thêm dòng mới, giữ nguyên các dòng khác trên hệ thống.
     let previousComparableRows: ComparableDutyRow[] = [];
-    if (replace) {
+    const rollbackSoftDeletedIds: number[] = [];
+    if (replace && !isMatchedOverwrite) {
       const cleanTargetCode = String(target_ma_cv || '').trim().toUpperCase();
       const rowUnits = preparedRows
         .map((p) => String(p.donVi || '').trim().toLowerCase())
@@ -1114,7 +1166,7 @@ router.post('/batch-import', async (req, res) => {
         : [activeDotId, ...unitFilterParams];
 
       const [prevRows]: any = await conn.query(
-        `SELECT ma_giang_vien, ho_ten, don_vi, ma_cong_viec, noi_dung_cong_tac,
+        `SELECT id, ma_giang_vien, ho_ten, don_vi, ma_cong_viec, noi_dung_cong_tac,
                 so_luong, so_tin_chi, lop_cvht, xep_loai_cvht, so_sinh_vien, so_hoc_ky_cvht,
                 dia_ban_tuyen_sinh, ${hasExplanationCols ? 'dien_giai_1, dien_giai_2, dien_giai_3,' : ''}
                 gio_quy_chuan, ghi_chu
@@ -1123,6 +1175,7 @@ router.post('/batch-import', async (req, res) => {
         whereParams
       );
       previousComparableRows = (prevRows || []).map(dbRowToComparable);
+      (prevRows || []).forEach((r: any) => rollbackSoftDeletedIds.push(Number(r.id)));
 
       if (hasSoftDeleteCols) {
         await conn.query(
@@ -1162,9 +1215,9 @@ router.post('/batch-import', async (req, res) => {
       ghiChu: p.ghiChu || undefined,
     }));
 
-    // Bảo vệ các dòng đã duyệt (DA_DUYET) không bị nhân đôi khi re-import lại nguyên file ở chế độ ghi đè
+    // Bảo vệ các dòng đã duyệt (DA_DUYET) khi ghi đè theo đơn vị (replace_scope !== 'matched')
     const approvedKeySet = new Set<string>();
-    if (replace) {
+    if (replace && !isMatchedOverwrite) {
       const [approvedRows]: any = await conn.query(
         `SELECT ma_giang_vien, ma_cong_viec, don_vi, lop_cvht
          FROM thanh_toan_cong_tac_khac
@@ -1182,21 +1235,28 @@ router.post('/batch-import', async (req, res) => {
       });
     }
 
-    const appendStrategy: 'skip_existing' | 'upsert_existing' | 'insert_all' =
-      !replace && (append_strategy === 'skip_existing' || append_strategy === 'upsert_existing')
-        ? append_strategy
-        : 'insert_all';
+    const appendStrategy: 'skip_existing' | 'upsert_existing' | 'insert_all' = isMatchedOverwrite
+      ? 'upsert_existing'
+      : !replace && (append_strategy === 'skip_existing' || append_strategy === 'upsert_existing')
+      ? append_strategy
+      : 'insert_all';
 
-    // Xử lý trùng lặp khi ở chế độ Nhập bổ sung (replace = false)
+    // Xử lý trùng lặp khi ở chế độ Nhập bổ sung (replace = false) hoặc Ghi đè theo dòng trùng (replace_scope = 'matched')
     let skippedExistingCount = 0;
     let updatedExistingCount = 0;
     let unchangedExistingCount = 0;
     const appendChangeLogs: LogChangeEntry[] = [];
     const appendRowsToUpdate: Array<{ id: number; row: (typeof preparedRows)[number] }> = [];
+    const rollbackUpdatedRows: Array<{
+      recordId: number;
+      prev: ComparableDutyRow;
+      prevDonGia: number;
+      prevThanhTien: number;
+    }> = [];
     const matchedUpdateSnapshots: typeof detailSnapshot = [];
 
     let rowsToInsert = preparedRows.filter((p) => {
-      if (!replace || approvedKeySet.size === 0) return true;
+      if (!replace || isMatchedOverwrite || approvedKeySet.size === 0) return true;
       const key = [
         p.maGV.toUpperCase(),
         p.maCV.toUpperCase(),
@@ -1207,7 +1267,7 @@ router.post('/batch-import', async (req, res) => {
     });
     let skippedApprovedCount = preparedRows.length - rowsToInsert.length;
 
-    if (!replace && (appendStrategy === 'skip_existing' || appendStrategy === 'upsert_existing')) {
+    if (isMatchedOverwrite || (!replace && (appendStrategy === 'skip_existing' || appendStrategy === 'upsert_existing'))) {
       const codeList = uniqueDutyCodes.length > 0 ? uniqueDutyCodes : [''];
       const codePlaceholders = codeList.map(() => '?').join(', ');
       const [existingRowsInDot]: any = await conn.query(
@@ -1216,24 +1276,34 @@ router.post('/batch-import', async (req, res) => {
          ORDER BY id ASC`,
         [activeDotId, ...codeList]
       );
-      const existingByKey = new Map<string, any>();
+      const existingByFullKey = new Map<string, any>();
+      const existingByLegacyKey = new Map<string, any>();
       (existingRowsInDot || []).forEach((ex: any) => {
-        const k = [
-          String(ex.ma_giang_vien || '').trim().toUpperCase(),
-          String(ex.ma_cong_viec || '').trim().toUpperCase(),
-          String(ex.lop_cvht || '').trim().toUpperCase(),
-        ].join('|');
-        if (!existingByKey.has(k)) {
-          existingByKey.set(k, ex);
-        }
+        const fullKey = buildDutyMatchKey(ex.ma_giang_vien, ex.ma_cong_viec, ex.don_vi, ex.lop_cvht);
+        if (!existingByFullKey.has(fullKey)) existingByFullKey.set(fullKey, ex);
+        const legKey = buildDutyLegacyKey(ex.ma_giang_vien, ex.ma_cong_viec, ex.lop_cvht);
+        if (!existingByLegacyKey.has(legKey)) existingByLegacyKey.set(legKey, ex);
       });
 
+      const updatedRecordIdSet = new Set<number>();
+      const seenInsertKeySet = new Set<string>();
       const filteredNewRows: typeof preparedRows = [];
       for (const p of preparedRows) {
-        const k = [p.maGV.toUpperCase(), p.maCV.toUpperCase(), String(p.lopCvht || '').trim().toUpperCase()].join('|');
-        const matched = existingByKey.get(k);
+        const fullKey = buildDutyMatchKey(p.maGV, p.maCV, p.donVi, p.lopCvht);
+        const legKey = buildDutyLegacyKey(p.maGV, p.maCV, p.lopCvht);
+        const matchedByUnit = existingByFullKey.get(fullKey);
+        const legacyCandidate = existingByLegacyKey.get(legKey);
+        const matched =
+          matchedByUnit ||
+          (legacyCandidate && (!String(legacyCandidate.don_vi || '').trim() || !p.donVi.trim())
+            ? legacyCandidate
+            : undefined);
 
         if (!matched) {
+          if (seenInsertKeySet.has(fullKey)) {
+            continue;
+          }
+          seenInsertKeySet.add(fullKey);
           filteredNewRows.push(p);
           appendChangeLogs.push({
             action: 'added',
@@ -1266,6 +1336,9 @@ router.post('/batch-import', async (req, res) => {
           skippedApprovedCount++;
           continue;
         }
+        if (updatedRecordIdSet.has(Number(matched.id))) {
+          continue;
+        }
 
         const beforeComp = dbRowToComparable(matched);
         const afterComp: ComparableDutyRow = {
@@ -1289,7 +1362,14 @@ router.post('/batch-import', async (req, res) => {
         };
         const fieldDiffs = diffComparableRows(beforeComp, afterComp);
         if (fieldDiffs.length > 0) {
+          updatedRecordIdSet.add(Number(matched.id));
           appendRowsToUpdate.push({ id: Number(matched.id), row: p });
+          rollbackUpdatedRows.push({
+            recordId: Number(matched.id),
+            prev: beforeComp,
+            prevDonGia: Number(matched.don_gia ?? 0) || 0,
+            prevThanhTien: Number(matched.thanh_tien ?? 0) || 0,
+          });
           updatedExistingCount++;
           matchedUpdateSnapshots.push({
             maGV: p.maGV,
@@ -1342,10 +1422,13 @@ router.post('/batch-import', async (req, res) => {
       await conn.query(`UPDATE thanh_toan_cong_tac_khac SET ${updFields.join(', ')} WHERE id = ?`, updVals);
     }
 
-    // Ghi lịch sử import file (lưu Mã + Tên người thực hiện & chỗ thay đổi nếu import điều chỉnh / bổ sung)
+    // Ghi lịch sử import file (lưu Mã + Tên người thực hiện & chỗ thay đổi nếu import điều chỉnh / bổ sung / ghi đè trùng)
     let importId: number | null = null;
     const shouldWriteLog =
-      replace || appendStrategy === 'insert_all' || rowsToInsert.length > 0 || updatedExistingCount > 0;
+      (replace && !isMatchedOverwrite) ||
+      (!replace && appendStrategy === 'insert_all') ||
+      rowsToInsert.length > 0 ||
+      updatedExistingCount > 0;
     if (shouldWriteLog) {
       try {
         const activeSnapshotRows =
@@ -1354,7 +1437,7 @@ router.post('/batch-import', async (req, res) => {
                 const p = preparedRows[i];
                 return rowsToInsert.includes(p);
               })
-            : !replace && appendStrategy === 'upsert_existing'
+            : isUpsertMode
             ? [
                 ...matchedUpdateSnapshots,
                 ...detailSnapshot.filter((_, i) => rowsToInsert.includes(preparedRows[i])),
@@ -1386,7 +1469,7 @@ router.post('/batch-import', async (req, res) => {
         let thayDoi: LogChangeEntry[] = [];
         let logNote = `Upload file ${String(file_name).slice(0, 140)} (${activeSnapshotRows.length} bản ghi · ${Number(totalHours.toFixed(2))} giờ QC)`;
 
-        if (replace && previousComparableRows.length > 0) {
+        if (replace && !isMatchedOverwrite && previousComparableRows.length > 0) {
           loaiHanhDong = 'REIMPORT_UPDATE';
           const diffRes = computeBatchChanges(previousComparableRows, nextComparableRows);
           thayDoi = diffRes.changes;
@@ -1404,14 +1487,15 @@ router.post('/batch-import', async (req, res) => {
             skippedExistingCount > 0
               ? `Nhập bổ sung ${rowsToInsert.length} dòng mới (bỏ qua ${skippedExistingCount} dòng đã có) từ ${String(file_name).slice(0, 120)}`
               : `Nhập bổ sung ${rowsToInsert.length} dòng mới từ ${String(file_name).slice(0, 120)}`;
-        } else if (!replace && appendStrategy === 'upsert_existing') {
+        } else if (isUpsertMode) {
           loaiHanhDong = updatedExistingCount > 0 ? 'REIMPORT_UPDATE' : 'UPLOAD';
           thayDoi = appendChangeLogs;
           const parts: string[] = [];
-          if (updatedExistingCount > 0) parts.push(`Cập nhật ${updatedExistingCount} dòng`);
+          if (updatedExistingCount > 0) parts.push(`${isMatchedOverwrite ? 'Ghi đè' : 'Cập nhật'} ${updatedExistingCount} dòng`);
           if (rowsToInsert.length > 0) parts.push(`Thêm mới ${rowsToInsert.length} dòng`);
           if (unchangedExistingCount > 0) parts.push(`Giữ nguyên ${unchangedExistingCount} dòng`);
-          logNote = `Bổ sung & cập nhật (${parts.join(', ')}) từ ${String(file_name).slice(0, 120)}`;
+          const prefix = isMatchedOverwrite ? 'Ghi đè dữ liệu trùng' : 'Bổ sung & cập nhật';
+          logNote = `${prefix} (${parts.join(', ')}) từ ${String(file_name).slice(0, 120)}`;
         }
 
         importId = await insertAuditLogEntry(conn, hasUploadLogCols, {
@@ -1432,6 +1516,7 @@ router.post('/batch-import', async (req, res) => {
     }
 
     let inserted = 0;
+    const insertedRecordIds: number[] = [];
     for (const p of rowsToInsert) {
       const insertCols = [
         'dot_id', 'import_id', 'stt_file', 'ma_cong_viec', 'phong_ban_quan_ly',
@@ -1450,11 +1535,29 @@ router.post('/batch-import', async (req, res) => {
         p.gioQC, p.donGia, p.thanhTien, p.dotThanhToan, p.ghiChu,
       ];
 
-      await conn.query(
+      const [insRes]: any = await conn.query(
         `INSERT INTO thanh_toan_cong_tac_khac (${insertCols.join(', ')}) VALUES (${insertCols.map(() => '?').join(', ')})`,
         insertVals
       );
+      insertedRecordIds.push(Number(insRes.insertId));
       inserted++;
+    }
+
+    if (
+      hasUploadLogCols &&
+      importId &&
+      (rollbackUpdatedRows.length > 0 || rollbackSoftDeletedIds.length > 0 || (isUpsertMode && insertedRecordIds.length > 0))
+    ) {
+      const rollbackPayload = {
+        mode: isMatchedOverwrite ? 'matched_overwrite' : replace ? 'unit_replace' : appendStrategy,
+        updatedRows: rollbackUpdatedRows,
+        insertedIds: isUpsertMode || (replace && !isMatchedOverwrite) ? insertedRecordIds : [],
+        softDeletedIds: rollbackSoftDeletedIds,
+      };
+      await conn.query('UPDATE lich_su_import_file SET hoan_tac_json = ? WHERE id = ?', [
+        JSON.stringify(rollbackPayload),
+        importId,
+      ]);
     }
 
     await conn.commit();
@@ -1464,14 +1567,18 @@ router.post('/batch-import', async (req, res) => {
       message:
         !replace && appendStrategy === 'skip_existing'
           ? inserted > 0
-            ? `Đã bổ sung ${inserted} dòng mới vào MySQL${skippedExistingCount > 0 ? ` (bỏ qua ${skippedExistingCount} dòng đã có trên hệ thống)` : ''}.`
+            ? `Đã bổ sung ${inserted} dòng mới vào MySQL${skippedExistingCount > 0 ? ` (giữ nguyên ${skippedExistingCount} dòng đã có trên hệ thống)` : ''}.`
             : `Toàn bộ ${skippedExistingCount} dòng trong file đã tồn tại trên hệ thống, không có dòng mới để chèn.`
-          : !replace && appendStrategy === 'upsert_existing'
-          ? `Đã cập nhật ${updatedExistingCount} dòng và thêm mới ${inserted} dòng${unchangedExistingCount > 0 ? ` (giữ nguyên ${unchangedExistingCount} dòng không đổi)` : ''}.`
+          : isUpsertMode
+          ? isMatchedOverwrite
+            ? updatedExistingCount === 0 && inserted === 0 && unchangedExistingCount > 0
+              ? `Toàn bộ ${unchangedExistingCount} dòng trùng đã giống hệt dữ liệu trên hệ thống (0 dòng thay đổi).`
+              : `Đã ghi đè ${updatedExistingCount} dòng trùng và thêm mới ${inserted} dòng vào MySQL${unchangedExistingCount > 0 ? ` (giữ nguyên ${unchangedExistingCount} dòng không đổi)` : ''}.`
+            : `Đã đè lên ${updatedExistingCount} dòng thay đổi và thêm mới ${inserted} dòng${unchangedExistingCount > 0 ? ` (giữ nguyên ${unchangedExistingCount} dòng không đổi)` : ''}.`
           : skippedApprovedCount > 0
           ? `Đã lưu ${inserted} bản ghi vào MySQL (giữ nguyên ${skippedApprovedCount} bản ghi đã duyệt trước đó).`
           : `Đã lưu thành công ${inserted} bản ghi Công tác khác vào MySQL.`,
-      inserted: !replace && appendStrategy === 'upsert_existing' ? inserted + updatedExistingCount : inserted,
+      inserted: isUpsertMode ? inserted + updatedExistingCount : inserted,
       added: inserted,
       updated: updatedExistingCount,
       skippedExisting: skippedExistingCount,
@@ -1798,6 +1905,19 @@ router.put('/:id', async (req, res) => {
                 : [{ label: 'Cập nhật', before: 'Giữ nguyên giá trị', after: 'Lưu lại dòng' }],
           },
         ],
+        hoanTac: {
+          mode: 'edit_row',
+          updatedRows: [
+            {
+              recordId: numericId,
+              prev: beforeComp,
+              prevDonGia: Number(existing.don_gia ?? 0) || 0,
+              prevThanhTien: Number(existing.thanh_tien ?? 0) || 0,
+            },
+          ],
+          insertedIds: [],
+          softDeletedIds: [],
+        },
       });
     } catch (logErr) {
       console.warn('Bỏ qua ghi nhật ký chỉnh sửa dòng:', logErr);
@@ -2253,6 +2373,274 @@ router.post('/purge-trash', async (req, res) => {
     });
   } catch (err: any) {
     console.error('Lỗi khi xóa vĩnh viễn từ Thùng rác:', err);
+    res.status(500).json({ success: false, message: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+/**
+ * POST /api/other-duties/rollback-log/:logId
+ * Hoàn tác 1 lượt Ghi đè / Import điều chỉnh / Chỉnh sửa dòng về trạng thái Trước đó
+ */
+router.post('/rollback-log/:logId', async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    const logId = Number(req.params.logId);
+    if (!Number.isInteger(logId) || logId <= 0) {
+      return res.status(400).json({ success: false, message: 'ID lượt nhật ký không hợp lệ.' });
+    }
+
+    await conn.beginTransaction();
+
+    const hasUploadLogCols = await ensureUploadLogColumns(conn);
+    const hasExplanationCols = await ensureExplanationColumns(conn);
+    const hasSoftDeleteCols = await ensureSoftDeleteColumns(conn);
+
+    if (!hasUploadLogCols) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'CSDL chưa bật lưu vết hoàn tác.' });
+    }
+
+    const [[logRow]]: any = await conn.query(
+      'SELECT * FROM lich_su_import_file WHERE id = ? AND phan_he = ? LIMIT 1',
+      [logId, 'CONG_TAC_KHAC']
+    );
+    if (!logRow) {
+      await conn.rollback();
+      return res.status(404).json({ success: false, message: `Không tìm thấy lượt nhật ký #${logId}.` });
+    }
+    if (Number(logRow.da_hoan_tac) === 1) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: `Lượt #${logId} đã được hoàn tác trước đó.` });
+    }
+    if (!logRow.hoan_tac_json) {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: `Lượt #${logId} không có dữ liệu hoàn tác.` });
+    }
+
+    const dotId = Number(logRow.dot_id) || 1;
+    if (await isDotLocked(conn, dotId)) {
+      await conn.rollback();
+      return res.status(403).json({ success: false, message: 'Kỳ thanh toán đã khóa, không thể hoàn tác dữ liệu.' });
+    }
+
+    let payload: {
+      mode?: string;
+      updatedRows?: Array<{
+        recordId: number;
+        prev: ComparableDutyRow;
+        prevDonGia?: number;
+        prevThanhTien?: number;
+      }>;
+      insertedIds?: number[];
+      softDeletedIds?: number[];
+    } = {};
+    try {
+      payload = JSON.parse(logRow.hoan_tac_json) || {};
+    } catch {
+      await conn.rollback();
+      return res.status(400).json({ success: false, message: 'Dữ liệu hoàn tác bị lỗi định dạng.' });
+    }
+
+    const actor = await resolveActorInfo(conn, {
+      email: req.body?.actor_email,
+      maGV: req.body?.actor_ma_gv,
+      name: req.body?.actor_name,
+      unit: req.body?.actor_unit,
+    });
+
+    const revertedChanges: LogChangeEntry[] = [];
+    const revertedSnapshots: any[] = [];
+    let revertedUpdates = 0;
+    let removedInserted = 0;
+    let restoredDeleted = 0;
+    let skippedApproved = 0;
+
+    // 1. Hoàn tác các dòng đã bị UPDATE đè
+    for (const item of payload.updatedRows || []) {
+      const recId = Number(item.recordId);
+      if (!Number.isInteger(recId) || recId <= 0 || !item.prev) continue;
+      const [[cur]]: any = await conn.query('SELECT * FROM thanh_toan_cong_tac_khac WHERE id = ? LIMIT 1', [recId]);
+      if (!cur) continue;
+      if (cur.trang_thai_duyet === 'DA_DUYET') {
+        skippedApproved++;
+        continue;
+      }
+
+      const curComp = dbRowToComparable(cur);
+      const p = item.prev;
+      const updFields = [
+        'ho_ten = ?', 'don_vi = ?', 'noi_dung_cong_tac = ?', 'so_luong = ?', 'so_tin_chi = ?',
+        'lop_cvht = ?', 'xep_loai_cvht = ?', 'so_sinh_vien = ?', 'so_hoc_ky_cvht = ?', 'dia_ban_tuyen_sinh = ?',
+        ...(hasExplanationCols ? ['dien_giai_1 = ?', 'dien_giai_2 = ?', 'dien_giai_3 = ?'] : []),
+        'gio_quy_chuan = ?', 'don_gia = ?', 'thanh_tien = ?', 'ghi_chu = ?',
+      ];
+      const updVals = [
+        p.hoTen,
+        p.donVi,
+        p.noiDung,
+        p.soLuong,
+        p.soTinChi,
+        p.lopCvht || null,
+        p.xepLoaiCvht || null,
+        p.soSinhVien || 0,
+        p.soHocKyCvht || 1,
+        p.diaBanTS || null,
+        ...(hasExplanationCols ? [p.dienGiai1 || null, p.dienGiai2 || null, p.dienGiai3 || null] : []),
+        p.gioQC,
+        Number(item.prevDonGia ?? cur.don_gia ?? 0) || 0,
+        Number(item.prevThanhTien ?? Number((p.gioQC * (Number(item.prevDonGia ?? cur.don_gia ?? 0) || 0)).toFixed(0))) || 0,
+        p.ghiChu || null,
+        recId,
+      ];
+      await conn.query(`UPDATE thanh_toan_cong_tac_khac SET ${updFields.join(', ')} WHERE id = ?`, updVals);
+      revertedUpdates++;
+
+      const fieldsDiff = diffComparableRows(curComp, p);
+      revertedChanges.push({
+        action: 'updated',
+        maGV: p.maGV,
+        hoTen: p.hoTen,
+        donVi: p.donVi,
+        maCV: p.maCV,
+        fields:
+          fieldsDiff.length > 0
+            ? fieldsDiff
+            : [{ label: 'Hoàn tác', before: fmtNumDiff(curComp.gioQC), after: fmtNumDiff(p.gioQC) }],
+      });
+      revertedSnapshots.push({
+        maGV: p.maGV,
+        hoTen: p.hoTen,
+        donVi: p.donVi,
+        maCV: p.maCV,
+        tenCV: p.noiDung,
+        soLuong: p.soLuong,
+        soTinChi: p.soTinChi,
+        lopCVHT: p.lopCvht || undefined,
+        xepLoaiCVHT: p.xepLoaiCvht || undefined,
+        soHocKyCVHT: p.soHocKyCvht,
+        tongTietQC: p.gioQC,
+        ghiChu: p.ghiChu || undefined,
+      });
+    }
+
+    // 2. Xóa mềm các dòng mới được chèn thêm bởi lượt import này
+    const insIds = Array.from(new Set((payload.insertedIds || []).map((n) => Number(n)).filter((n) => n > 0)));
+    if (insIds.length > 0) {
+      const ph = insIds.map(() => '?').join(', ');
+      const [curInsRows]: any = await conn.query(
+        `SELECT * FROM thanh_toan_cong_tac_khac WHERE id IN (${ph})${hasSoftDeleteCols ? ' AND deleted_at IS NULL' : ''}`,
+        insIds
+      );
+      const unapprovedInsIds: number[] = [];
+      for (const r of curInsRows || []) {
+        if (r.trang_thai_duyet === 'DA_DUYET') {
+          skippedApproved++;
+          continue;
+        }
+        unapprovedInsIds.push(Number(r.id));
+        revertedChanges.push({
+          action: 'deleted',
+          maGV: r.ma_giang_vien || '',
+          hoTen: r.ho_ten || '',
+          donVi: r.don_vi || '',
+          maCV: r.ma_cong_viec || '',
+          fields: [
+            { label: 'Số lượng (Hoàn tác thêm mới)', before: fmtNumDiff(Number(r.so_luong || 0)), after: '0 (Gỡ bỏ)' },
+            { label: 'Giờ QC', before: fmtNumDiff(Number(r.gio_quy_chuan || 0)), after: '0' },
+          ],
+        });
+      }
+      if (unapprovedInsIds.length > 0) {
+        const uph = unapprovedInsIds.map(() => '?').join(', ');
+        if (hasSoftDeleteCols) {
+          const [delRes]: any = await conn.query(
+            `UPDATE thanh_toan_cong_tac_khac SET deleted_at = NOW(), deleted_by_ma = ?, deleted_by_ten = ? WHERE id IN (${uph}) AND deleted_at IS NULL`,
+            [actor.maNguoi || null, actor.tenNguoi || null, ...unapprovedInsIds]
+          );
+          removedInserted += Number(delRes?.affectedRows || 0);
+        } else {
+          const [delRes]: any = await conn.query(
+            `DELETE FROM thanh_toan_cong_tac_khac WHERE id IN (${uph})`,
+            unapprovedInsIds
+          );
+          removedInserted += Number(delRes?.affectedRows || 0);
+        }
+      }
+    }
+
+    // 3. Khôi phục các dòng bị xóa mềm do replace_scope = 'unit' (nếu có)
+    const delIds = Array.from(new Set((payload.softDeletedIds || []).map((n) => Number(n)).filter((n) => n > 0)));
+    if (delIds.length > 0 && hasSoftDeleteCols) {
+      const ph = delIds.map(() => '?').join(', ');
+      const [restRows]: any = await conn.query(
+        `SELECT * FROM thanh_toan_cong_tac_khac WHERE id IN (${ph}) AND deleted_at IS NOT NULL`,
+        delIds
+      );
+      if ((restRows || []).length > 0) {
+        const [restRes]: any = await conn.query(
+          `UPDATE thanh_toan_cong_tac_khac SET deleted_at = NULL, deleted_by_ma = NULL, deleted_by_ten = NULL, delete_batch_id = NULL WHERE id IN (${ph}) AND deleted_at IS NOT NULL`,
+          delIds
+        );
+        restoredDeleted += Number(restRes?.affectedRows || 0);
+        for (const r of restRows || []) {
+          revertedChanges.push({
+            action: 'added',
+            maGV: r.ma_giang_vien || '',
+            hoTen: r.ho_ten || '',
+            donVi: r.don_vi || '',
+            maCV: r.ma_cong_viec || '',
+            fields: [
+              { label: 'Khôi phục bản ghi cũ', before: 'Đã thay thế', after: fmtNumDiff(Number(r.so_luong || 0)) },
+              { label: 'Giờ QC', before: '0', after: fmtNumDiff(Number(r.gio_quy_chuan || 0)) },
+            ],
+          });
+          revertedSnapshots.push(dbRowToDetailSnapshot(r));
+        }
+      }
+    }
+
+    await conn.query('UPDATE lich_su_import_file SET da_hoan_tac = 1 WHERE id = ?', [logId]);
+
+    const totalTouched = revertedUpdates + removedInserted + restoredDeleted;
+    const summaryParts: string[] = [];
+    if (revertedUpdates > 0) summaryParts.push(`Hoàn tác ${revertedUpdates} dòng đè`);
+    if (restoredDeleted > 0) summaryParts.push(`Khôi phục ${restoredDeleted} dòng cũ`);
+    if (removedInserted > 0) summaryParts.push(`Gỡ ${removedInserted} dòng thêm mới`);
+
+    const totalHours = revertedSnapshots.reduce((s, r) => s + (Number(r.tongTietQC) || 0), 0);
+    await insertAuditLogEntry(conn, hasUploadLogCols, {
+      dotId,
+      maCongViec: String(logRow.ma_cong_viec || ''),
+      loaiHanhDong: 'RESTORE',
+      tenFile: `Hoan_tac_luot_${logId}_${String(logRow.ten_file_goc || '').slice(0, 80)}`,
+      soDong: revertedSnapshots.length || totalTouched,
+      tongGioQC: totalHours,
+      actor,
+      ghiChu: `Hoàn tác lượt #${logId} (${summaryParts.join(', ') || 'Không có dòng chưa duyệt thay đổi'})`,
+      chiTiet: revertedSnapshots,
+      thayDoi: revertedChanges,
+    });
+
+    await conn.commit();
+
+    res.json({
+      success: true,
+      revertedUpdates,
+      removedInserted,
+      restoredDeleted,
+      skippedApproved,
+      message:
+        totalTouched > 0
+          ? `Đã hoàn tác lượt #${logId}: ${summaryParts.join(', ')}.${skippedApproved > 0 ? ` (Giữ nguyên ${skippedApproved} dòng đã duyệt)` : ''}`
+          : skippedApproved > 0
+          ? `Không có bản ghi nào được hoàn tác vì ${skippedApproved} dòng đã duyệt thanh toán.`
+          : `Lượt #${logId} không có thay đổi nào cần hoàn tác thêm.`,
+    });
+  } catch (err: any) {
+    await conn.rollback().catch(() => {});
+    console.error('Lỗi hoàn tác lượt nhật ký:', err);
     res.status(500).json({ success: false, message: err.message });
   } finally {
     conn.release();

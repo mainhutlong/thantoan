@@ -1,4 +1,4 @@
-import { DepartmentUnit, UserAccount, UserRole } from '../types';
+import { DepartmentUnit, TeachingRecord, UserAccount, UserRole } from '../types';
 
 export interface EffectiveUserScope {
   isSuperAdmin: boolean;
@@ -277,4 +277,58 @@ export const resolveEffectiveUserScope = (
     defaultDepartment,
     defaultOtherDutiesTab,
   };
+};
+
+const EXAM_DUTY_CODES = new Set(['RDTL', 'RDTN', 'CTHK', 'CTHK_SDH', 'CBHK']);
+const ADMISSION_DUTY_CODES = new Set(['CTTS']);
+
+/**
+ * Lọc bản ghi Công tác khác theo phân quyền & dữ liệu import của tài khoản:
+ * - Admin hệ thống / Tài chính: xem toàn bộ dữ liệu Công tác khác.
+ * - Các tài khoản được phân quyền chuyên trách (Khảo thí, Tuyển sinh, CVHT, Chuyên viên Khoa...):
+ *   chỉ hiển thị bản ghi nằm trong phạm vi phân quyền VÀ do chính tài khoản đó import.
+ * - Giảng viên: chỉ xem dữ liệu của chính mình.
+ */
+export const matchesOtherDutyAccountScope = (
+  record: Pick<TeachingRecord, 'maCV' | 'phongBanQuanLy' | 'importerEmail' | 'importerMaGV' | 'maGV'>,
+  account: Partial<UserAccount> | undefined,
+  scope: EffectiveUserScope
+): boolean => {
+  if (scope.canViewOtherTongQuat) return true;
+  if (!account) return false;
+
+  const accEmail = (account.email || '').trim().toLowerCase();
+  const accMaGV = (account.maGV || '').trim().toUpperCase();
+  const code = String(record.maCV || '').trim().toUpperCase();
+  const dept = record.phongBanQuanLy;
+
+  if (scope.isGiangVien) {
+    return Boolean(accMaGV && String(record.maGV || '').trim().toUpperCase() === accMaGV);
+  }
+
+  // Kiểm tra phạm vi mã công việc / phân hệ theo vai trò được phân quyền
+  let inRoleDutyScope = false;
+  if (scope.canViewOtherKhaoThi && (dept === 'khao_thi' || EXAM_DUTY_CODES.has(code))) {
+    inRoleDutyScope = true;
+  }
+  if (scope.canViewOtherTuyenSinh && (dept === 'tuyen_sinh' || ADMISSION_DUTY_CODES.has(code))) {
+    inRoleDutyScope = true;
+  }
+  if (
+    scope.canViewOtherKhoaQuanLy &&
+    ['cong_tac_khac', 'do_an', 'co_van_hoc_tap'].includes(dept) &&
+    !EXAM_DUTY_CODES.has(code) &&
+    !ADMISSION_DUTY_CODES.has(code)
+  ) {
+    inRoleDutyScope = true;
+  }
+
+  if (!inRoleDutyScope) return false;
+
+  // Chỉ hiện dữ liệu do chính tài khoản này đã import
+  const recEmail = (record.importerEmail || '').trim().toLowerCase();
+  const recMaGV = (record.importerMaGV || '').trim().toUpperCase();
+  if (accEmail && recEmail && recEmail === accEmail) return true;
+  if (accMaGV && recMaGV && recMaGV === accMaGV) return true;
+  return false;
 };

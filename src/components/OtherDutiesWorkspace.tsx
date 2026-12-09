@@ -26,7 +26,7 @@ import {
   INITIAL_JOB_DUTIES,
   JobDutyItem,
 } from '../data/jobDutyCatalog';
-import { EffectiveUserScope } from '../utils/rolePermissions';
+import { EffectiveUserScope, matchesOtherDutyAccountScope } from '../utils/rolePermissions';
 import {
   findOrganizationUnit,
   normalizeOrgString,
@@ -37,9 +37,11 @@ import {
   createStyledWorksheet,
   fetchLiveTemplateData,
   saveWorkbookToFile,
+  saveXlsxBytesToFile,
   stripAcademicTitle,
   TemplateColumn,
   TemplateLiveData,
+  workbookToXlsxBytes,
 } from '../utils/excelTemplateGenerator';
 import { useResizableColumns } from '../hooks/useResizableColumns';
 
@@ -130,6 +132,8 @@ interface UploadLogEntry {
   activeCount: number;
   restorableCount?: number;
   isDeleted: boolean;
+  canRollback?: boolean;
+  isRolledBack?: boolean;
   tongGioQC: number;
   noiDung: string;
   thoiGian: string;
@@ -285,6 +289,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
 
   // Trạng thái Mẫu import & Nhật ký upload
   const [templateSearch, setTemplateSearch] = useState<string>('');
+  const [templateStatusFilter, setTemplateStatusFilter] = useState<'ALL' | 'UPLOADED' | 'PENDING'>('ALL');
   const [exportingCode, setExportingCode] = useState<string | null>(null);
   const [previewDuty, setPreviewDuty] = useState<JobDutyItem | null>(null);
   const [previewLiveData, setPreviewLiveData] = useState<TemplateLiveData | undefined>(undefined);
@@ -295,6 +300,9 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
   const [selectedLogEntry, setSelectedLogEntry] = useState<UploadLogEntry | null>(null);
   const [logDetailTab, setLogDetailTab] = useState<'changes' | 'data'>('data');
   const [logSearchQuery, setLogSearchQuery] = useState<string>('');
+  const [logActionFilter, setLogActionFilter] = useState<
+    'ALL' | 'UPLOAD' | 'REIMPORT_UPDATE' | 'EDIT_ROW' | 'DELETE' | 'RESTORE'
+  >('ALL');
   const [logDetailSearch, setLogDetailSearch] = useState<string>('');
   const [selectedUploadedIds, setSelectedUploadedIds] = useState<string[]>([]);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
@@ -488,24 +496,10 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     };
   }, [faculties]);
 
-  // Các bản ghi hợp lệ trong phạm vi công tác khác được phép xem
+  // Các bản ghi hợp lệ trong phạm vi phân quyền & người import được phép xem
   const scopedRecords = useMemo(() => {
-    return records.filter((r) => {
-      const code = String(r.maCV || '').trim().toUpperCase();
-      if (code && allowedCodeSet.has(code)) return true;
-      if (scope.canViewOtherTongQuat) return true;
-      if (scope.canViewOtherKhaoThi && r.phongBanQuanLy === 'khao_thi') return true;
-      if (scope.canViewOtherTuyenSinh && r.phongBanQuanLy === 'tuyen_sinh') return true;
-      if (
-        scope.canViewOtherKhoaQuanLy &&
-        ['cong_tac_khac', 'do_an', 'co_van_hoc_tap'].includes(r.phongBanQuanLy) &&
-        !['RDTL', 'RDTN', 'CTHK', 'CTHK_SDH', 'CBHK', 'CTTS'].includes(code)
-      ) {
-        return true;
-      }
-      return false;
-    });
-  }, [records, allowedCodeSet, scope]);
+    return records.filter((r) => matchesOtherDutyAccountScope(r, currentAccount, scope));
+  }, [records, currentAccount, scope]);
 
   // Thống kê thực tế phát sinh theo từng Mã công việc (không hiển thị cột Khoa chưa làm)
   const dutyProgressList = useMemo(() => {
@@ -900,17 +894,34 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     });
   }, [scopedRecords, registeredUserCodes, filterMaCV, filterTenCV]);
 
+  const uploadedStatsMap = useMemo(() => {
+    const map = new Map<string, { count: number; totalHours: number }>();
+    scopedRecords.forEach((r) => {
+      const c = String(r.maCV || '').trim().toUpperCase();
+      if (!c) return;
+      const cur = map.get(c) || { count: 0, totalHours: 0 };
+      cur.count += 1;
+      cur.totalHours += Number(r.tongTietQC ?? r.tongSoGioTheoCV ?? 0) || 0;
+      map.set(c, cur);
+    });
+    return map;
+  }, [scopedRecords]);
+
   // Lọc cho Mẫu import
   const filteredTemplateDuties = useMemo(() => {
     const q = templateSearch.trim().toLowerCase();
-    if (!q) return visibleDuties;
     const qNorm = normalizeOrgString(q);
     return visibleDuties.filter((d) => {
-      const hayRaw = `${d.maCV || ''} ${d.tenCV || ''} ${d.nhomCV || ''}`.toLowerCase();
+      const codeUpper = String(d.maCV || '').trim().toUpperCase();
+      const hasData = (uploadedStatsMap.get(codeUpper)?.count || 0) > 0;
+      if (templateStatusFilter === 'UPLOADED' && !hasData) return false;
+      if (templateStatusFilter === 'PENDING' && hasData) return false;
+      if (!q) return true;
+      const hayRaw = `${d.maCV || ''} ${d.tenCV || ''} ${d.nhomCV || ''} ${d.dieuKien || ''}`.toLowerCase();
       const hayNorm = normalizeOrgString(hayRaw);
       return hayRaw.includes(q) || Boolean(qNorm && hayNorm.includes(qNorm));
     });
-  }, [visibleDuties, templateSearch]);
+  }, [visibleDuties, templateSearch, templateStatusFilter, uploadedStatsMap]);
 
   const handleExportRowTemplate = async (duty: JobDutyItem) => {
     setExportingCode(duty.maCV);
@@ -941,73 +952,39 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     );
   }, [previewDuty, currentPeriodName, previewLiveData, resolvedTemplateFaculty]);
 
-  const accountScopedRecords = useMemo(() => {
-    if (!currentAccount) return scopedRecords;
-    if (scope.isSuperAdmin || scope.isTaiChinh || scope.isDaoTao) {
-      return scopedRecords;
-    }
-
-    const accEmail = (currentAccount.email || '').trim().toLowerCase();
-    const accMaGV = (currentAccount.maGV || '').trim().toUpperCase();
-    const accDept = currentAccount.departmentName || '';
-    const accUnit = findOrganizationUnit(accDept);
-    const accNormUnit = normalizeOrgString(accDept);
-
-    return scopedRecords.filter((r) => {
-      if (accEmail && (r.importerEmail || '').trim().toLowerCase() === accEmail) {
-        return true;
-      }
-      if (scope.isGiangVien) {
-        return Boolean(accMaGV && (r.maGV || '').trim().toUpperCase() === accMaGV);
-      }
-      if (scope.isChuyenVienKhoa && accDept) {
-        const recUnit = findOrganizationUnit(r.khoaBoMon || '');
-        if (accUnit && recUnit && accUnit.id === recUnit.id) return true;
-        const recNorm = normalizeOrgString(r.khoaBoMon || '');
-        if (accNormUnit && recNorm && (recNorm.includes(accNormUnit) || accNormUnit.includes(recNorm))) {
-          return true;
-        }
-        return false;
-      }
-      return true;
-    });
-  }, [scopedRecords, currentAccount, scope]);
+  const accountScopedRecords = scopedRecords;
 
   const accountScopedLogs = useMemo(() => {
-    if (!currentAccount || scope.isSuperAdmin || scope.isTaiChinh || scope.isDaoTao) {
+    if (!currentAccount || scope.canViewOtherTongQuat) {
       return uploadLogs;
     }
     const accEmail = (currentAccount.email || '').trim().toLowerCase();
     const accMaGV = (currentAccount.maGV || '').trim().toUpperCase();
-    const accDept = currentAccount.departmentName || '';
-    const accUnit = findOrganizationUnit(accDept);
-    const accNormUnit = normalizeOrgString(accDept);
 
     return uploadLogs.filter((log) => {
-      if (accEmail && (log.email || '').trim().toLowerCase() === accEmail) return true;
-      if (scope.isGiangVien) {
-        return Boolean(
-          (accMaGV && (log.maGV || '').trim().toUpperCase() === accMaGV) ||
-            log.chiTiet.some((d) => (d.maGV || '').trim().toUpperCase() === accMaGV)
-        );
+      const logEmail = (log.email || '').trim().toLowerCase();
+      const logMaGV = (log.maGV || '').trim().toUpperCase();
+      if (accEmail && logEmail && logEmail === accEmail) return true;
+      if (accMaGV && logMaGV && logMaGV === accMaGV) return true;
+      if (scope.isGiangVien && accMaGV) {
+        return log.chiTiet.some((d) => (d.maGV || '').trim().toUpperCase() === accMaGV);
       }
-      if (scope.isChuyenVienKhoa && accDept) {
-        const logUnit = findOrganizationUnit(log.donVi || '');
-        if (accUnit && logUnit && accUnit.id === logUnit.id) return true;
-        const logNorm = normalizeOrgString(log.donVi || '');
-        if (accNormUnit && logNorm && (logNorm.includes(accNormUnit) || accNormUnit.includes(logNorm))) {
-          return true;
-        }
-        return log.chiTiet.some((d) => {
-          const du = findOrganizationUnit(d.donVi || '');
-          if (accUnit && du && accUnit.id === du.id) return true;
-          const dn = normalizeOrgString(d.donVi || '');
-          return Boolean(accNormUnit && dn && (dn.includes(accNormUnit) || accNormUnit.includes(dn)));
-        });
-      }
-      return true;
+      return false;
     });
   }, [uploadLogs, currentAccount, scope]);
+
+  const matchesLogActionFilter = (
+    log: UploadLogEntry,
+    filter: 'ALL' | 'UPLOAD' | 'REIMPORT_UPDATE' | 'EDIT_ROW' | 'DELETE' | 'RESTORE'
+  ) => {
+    const action = log.loaiHanhDong || 'UPLOAD';
+    if (filter === 'UPLOAD') return action === 'UPLOAD';
+    if (filter === 'REIMPORT_UPDATE') return action === 'REIMPORT_UPDATE';
+    if (filter === 'EDIT_ROW') return action === 'EDIT_ROW';
+    if (filter === 'RESTORE') return action === 'RESTORE';
+    if (filter === 'DELETE') return action === 'DELETE_ROWS' || action === 'DELETE_LOG';
+    return true;
+  };
 
   // Nhật ký hệ thống tập trung toàn phân hệ Công tác khác
   const systemAuditLogs = useMemo(() => {
@@ -1020,50 +997,144 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
           .map((c) => c.trim().toUpperCase());
         if (!codes.includes(sysLogDutyFilter)) return false;
       }
-      const action = l.loaiHanhDong || 'UPLOAD';
-      if (sysLogActionFilter === 'UPLOAD' && action !== 'UPLOAD') return false;
-      if (sysLogActionFilter === 'REIMPORT_UPDATE' && action !== 'REIMPORT_UPDATE') return false;
-      if (sysLogActionFilter === 'EDIT_ROW' && action !== 'EDIT_ROW') return false;
-      if (sysLogActionFilter === 'RESTORE' && action !== 'RESTORE') return false;
-      if (sysLogActionFilter === 'DELETE' && action !== 'DELETE_ROWS' && action !== 'DELETE_LOG') return false;
+      if (!matchesLogActionFilter(l, sysLogActionFilter)) return false;
 
       if (!q) return true;
-      const hayRaw = `${l.maGV || ''} ${l.hoTen || ''} ${l.donVi || ''} ${l.maCV || ''} ${l.tenFile || ''} ${l.noiDung || ''} ${l.tenDot || ''}`.toLowerCase();
+      const hayRaw = `${l.id} #${l.id} ${l.maGV || ''} ${l.hoTen || ''} ${l.email || ''} ${l.donVi || ''} ${l.maCV || ''} ${l.tenFile || ''} ${l.noiDung || ''} ${l.tenDot || ''} ${l.hocKy || ''} ${l.namHoc || ''}`.toLowerCase();
       const hayNorm = normalizeOrgString(hayRaw);
       return hayRaw.includes(q) || Boolean(qNorm && hayNorm.includes(qNorm));
     });
   }, [accountScopedLogs, sysLogDutyFilter, sysLogActionFilter, sysLogSearch]);
 
+  const getLogChangeSummary = (log: UploadLogEntry) => {
+    const items = Array.isArray(log.thayDoi) ? log.thayDoi : [];
+    let added = 0;
+    let updated = 0;
+    let deleted = 0;
+    const codes: string[] = [];
+    for (const item of items) {
+      if (item.action === 'added') added += 1;
+      else if (item.action === 'deleted') deleted += 1;
+      else updated += 1;
+      const code = String(item.maGV || '').trim();
+      if (code && !codes.includes(code)) codes.push(code);
+    }
+    return {
+      added,
+      updated,
+      deleted,
+      total: items.length,
+      previewCodes: codes.slice(0, 2),
+      extraCount: Math.max(0, codes.length - 2),
+    };
+  };
+
+  const getLogDataStatusMeta = (log: UploadLogEntry) => {
+    const action = log.loaiHanhDong || 'UPLOAD';
+    if (log.isRolledBack) {
+      return {
+        label: 'Đã hoàn tác',
+        badgeCls: 'bg-slate-100 text-slate-600 border-slate-200',
+      };
+    }
+    if (action === 'RESTORE') {
+      return {
+        label: 'Đã khôi phục',
+        badgeCls: 'bg-teal-50 text-teal-800 border-teal-200',
+      };
+    }
+    if (action === 'EDIT_ROW') {
+      return {
+        label: 'Đã cập nhật dòng',
+        badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+      };
+    }
+    if (action === 'DELETE_ROWS' || action === 'DELETE_LOG') {
+      if ((log.restorableCount || 0) > 0) {
+        return {
+          label: `Có thể khôi phục (${log.restorableCount})`,
+          badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+        };
+      }
+      return {
+        label: 'Đã xóa / Đã xử lý',
+        badgeCls: 'bg-slate-100 text-slate-600 border-slate-200',
+      };
+    }
+    if (log.activeCount > 0) {
+      return {
+        label: `Đang hiệu lực (${log.activeCount})`,
+        badgeCls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      };
+    }
+    if ((log.restorableCount || 0) > 0) {
+      return {
+        label: `Chờ khôi phục (${log.restorableCount})`,
+        badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+      };
+    }
+    if (log.isDeleted) {
+      return {
+        label: 'Đã xóa dữ liệu',
+        badgeCls: 'bg-rose-50 text-rose-700 border-rose-200',
+      };
+    }
+    return {
+      label: 'Đã thay thế (0 dòng)',
+      badgeCls: 'bg-slate-100 text-slate-500 border-slate-200',
+    };
+  };
+
+  const formatChangeSummaryText = (log: UploadLogEntry) => {
+    const s = getLogChangeSummary(log);
+    if (s.total === 0) return '—';
+    const parts: string[] = [];
+    if (s.added > 0) parts.push(`+${s.added} thêm`);
+    if (s.updated > 0) parts.push(`~${s.updated} sửa`);
+    if (s.deleted > 0) parts.push(`-${s.deleted} xóa`);
+    return parts.join(', ');
+  };
+
   const handleExportAllSystemLogsExcel = () => {
     const cols: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
+      { header: 'Mã lượt', key: 'log_id', width: 10, align: 'center' },
       { header: 'Thời gian', key: 'time', width: 20, align: 'center' },
       { header: 'Mã người TH', key: 'ma_gv', width: 14, align: 'center' },
-      { header: 'Tên người thực hiện', key: 'ho_ten', width: 24, align: 'left' },
-      { header: 'Đơn vị', key: 'don_vi', width: 26, align: 'left' },
+      { header: 'Họ tên người TH', key: 'ho_ten', width: 24, align: 'left' },
+      { header: 'Email người TH', key: 'email', width: 26, align: 'left' },
+      { header: 'Đơn vị TH', key: 'don_vi', width: 26, align: 'left' },
       { header: 'Loại thao tác', key: 'action', width: 18, align: 'center' },
       { header: 'Mã CV', key: 'ma_cv', width: 14, align: 'center' },
-      { header: 'Nội dung & Thay đổi', key: 'noi_dung', width: 48, align: 'left' },
+      { header: 'Học kỳ / Đợt', key: 'period', width: 22, align: 'left' },
+      { header: 'Tên file / Nguồn', key: 'ten_file', width: 28, align: 'left' },
+      { header: 'Nội dung ghi nhận', key: 'noi_dung', width: 42, align: 'left' },
+      { header: 'Biến động (Thêm/Sửa/Xóa)', key: 'diff', width: 24, align: 'center' },
       { header: 'Số dòng', key: 'so_dong', width: 10, align: 'right' },
       { header: 'Tổng giờ QC', key: 'gio_qc', width: 14, align: 'right' },
-      { header: 'Tên file / Nguồn', key: 'ten_file', width: 28, align: 'left' },
+      { header: 'Trạng thái dữ liệu', key: 'status', width: 22, align: 'center' },
     ];
     const rows =
       systemAuditLogs.length > 0
         ? systemAuditLogs.map((l, idx) => [
             idx + 1,
+            `#${l.id}`,
             formatUploadTime(l.thoiGian),
             l.maGV || '—',
             stripAcademicTitle(l.hoTen || '') || '—',
+            l.email || '—',
             l.donVi || '—',
             getLogActionMeta(l).label,
             l.maCV || '—',
-            l.noiDung || '—',
-            l.soDong || 0,
-            Number((l.tongGioQC || 0).toFixed(2)),
+            l.tenDot || [l.hocKy, l.namHoc].filter(Boolean).join(' · ') || '—',
             l.tenFile || '—',
+            l.noiDung || '—',
+            formatChangeSummaryText(l),
+            l.soDong || l.chiTiet.length || 0,
+            Number((l.tongGioQC || 0).toFixed(2)),
+            getLogDataStatusMeta(l).label,
           ])
-        : [['', '', '', 'Chưa có nhật ký phù hợp', '', '', '', '', 0, 0, '']];
+        : [['', '', '', '', 'Chưa có nhật ký phù hợp', '', '', '', '', '', '', '', '', 0, 0, '']];
 
     const wb = XLSX.utils.book_new();
     const ws = createStyledWorksheet(
@@ -1079,19 +1150,6 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     XLSX.utils.book_append_sheet(wb, ws, 'NhatKy_CongTacKhac');
     saveWorkbookToFile(wb, `NhatKy_HeThong_CongTacKhac_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
-
-  const uploadedStatsMap = useMemo(() => {
-    const map = new Map<string, { count: number; totalHours: number }>();
-    accountScopedRecords.forEach((r) => {
-      const c = String(r.maCV || '').trim().toUpperCase();
-      if (!c) return;
-      const cur = map.get(c) || { count: 0, totalHours: 0 };
-      cur.count += 1;
-      cur.totalHours += Number(r.tongTietQC ?? r.tongSoGioTheoCV ?? 0) || 0;
-      map.set(c, cur);
-    });
-    return map;
-  }, [accountScopedRecords]);
 
   const showNotice = (msg: string) => {
     setActionNotice(msg);
@@ -1225,34 +1283,34 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
       params.duty.kieuTinh === 'CREDIT_MULTIPLIER' || code === 'DAC1' || code === 'DAC2';
     const pid = params.periodId || 1;
 
-    // Sheet 1: Đúng chuẩn cột của File Mẫu Import để người dùng sửa xong Import lại ngay
+    // Sheet 1: Đúng chuẩn cột của File Mẫu Import để người dùng sửa xong Import lại (Mã GV cố định, không dropdown)
     const importCols: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Id kỳ', key: 'id_ky', width: 9, align: 'center' },
-      { header: 'Mã GV (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center' },
-      { header: 'Tên GV (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
+      { header: 'Id kỳ', key: 'id_ky', width: 8, align: 'center' },
+      { header: 'Mã GV', key: 'ma_giang_vien', width: 15, align: 'center' },
+      { header: 'Họ và tên giảng viên', key: 'ho_va_ten', width: 28, align: 'left' },
       { header: 'Học kỳ', key: 'hoc_ky', width: 12, align: 'center' },
-      { header: 'Năm học', key: 'nam_hoc', width: 15, align: 'center' },
-      { header: 'Đơn vị', key: 'don_vi', width: 26, align: 'left' },
-      { header: 'Mã CV (*)', key: 'ma_cv', width: 14, isYellow: true, align: 'center' },
-      { header: 'Tên CV (*)', key: 'ten_cv', width: 38, isYellow: true, align: 'left' },
+      { header: 'Năm học', key: 'nam_hoc', width: 14, align: 'center' },
+      { header: 'Đơn vị công tác', key: 'don_vi', width: 30, align: 'left' },
+      { header: 'Mã CV', key: 'ma_cv', width: 12, align: 'center' },
+      { header: 'Tên công việc quy đổi', key: 'ten_cv', width: 42, align: 'left' },
       ...(isCvht
         ? [
-            { header: 'Tên lớp (*)', key: 'lop_phu_trach_cvht', width: 20, isYellow: true, align: 'center' as const },
-            { header: 'Xếp loại Cố vấn (*)', key: 'xep_loai', width: 20, isYellow: true, align: 'center' as const },
-            { header: 'Sĩ số lớp (*)', key: 'so_sinh_vien', width: 15, isYellow: true, align: 'center' as const },
-            { header: 'Số học kỳ cố vấn (*)', key: 'so_hk', width: 22, isYellow: true, align: 'center' as const },
+            { header: 'Tên lớp (*)', key: 'lop_phu_trach_cvht', width: 20, isYellow: true, align: 'center' as const, editable: true },
+            { header: 'Xếp loại (*)', key: 'xep_loai', width: 16, isYellow: true, align: 'center' as const, editable: true },
+            { header: 'Sĩ số lớp (*)', key: 'so_sinh_vien', width: 15, isYellow: true, align: 'center' as const, editable: true },
+            { header: 'Số học kỳ (*)', key: 'so_hk', width: 16, isYellow: true, align: 'center' as const, editable: true },
           ]
         : isCredit
         ? [
-            { header: 'Số lượng (*)', key: 'so_luong', width: 16, isYellow: true, align: 'center' as const },
-            { header: 'Số TC (*)', key: 'so_tin_chi', width: 14, isYellow: true, align: 'center' as const },
+            { header: 'Số lượng (*)', key: 'so_luong', width: 15, isYellow: true, align: 'center' as const, editable: true },
+            { header: 'Số TC (*)', key: 'so_tin_chi', width: 13, isYellow: true, align: 'center' as const, editable: true },
           ]
-        : [{ header: 'Số lượng (*)', key: 'so_luong', width: 16, isYellow: true, align: 'center' as const }]),
-      { header: 'Diễn giải 1', key: 'dien_giai_1', width: 24, align: 'left' },
-      { header: 'Diễn giải 2', key: 'dien_giai_2', width: 24, align: 'left' },
-      { header: 'Diễn giải 3', key: 'dien_giai_3', width: 24, align: 'left' },
-      { header: 'Ghi chú', key: 'ghi_chu', width: 28, align: 'left' },
+        : [{ header: 'Số lượng (*)', key: 'so_luong', width: 15, isYellow: true, align: 'center' as const, editable: true }]),
+      { header: 'Diễn giải 1', key: 'dien_giai_1', width: 26, isOptionalInput: true, align: 'left', editable: true },
+      { header: 'Diễn giải 2', key: 'dien_giai_2', width: 26, isOptionalInput: true, align: 'left', editable: true },
+      { header: 'Diễn giải 3', key: 'dien_giai_3', width: 26, isOptionalInput: true, align: 'left', editable: true },
+      { header: 'Ghi chú', key: 'ghi_chu', width: 28, isOptionalInput: true, align: 'left', editable: true },
     ];
 
     const importRows = params.rows.map((r, idx) => {
@@ -1339,8 +1397,11 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
 
     const wb = XLSX.utils.book_new();
     const ws1 = createStyledWorksheet(params.sheetTitle, importCols, importRows, undefined, {
-      subTitle: `${params.subTitle} · Sheet 1 dùng để sửa và Import lại trực tiếp`,
+      subTitle: `${params.subTitle} · Sheet 1 dùng để sửa số liệu và Import lại trực tiếp (cột Mã GV cố định)`,
       unitName: params.unitName,
+      hasSignatures: false,
+      freezeTopRow: 9,
+      freezeLeftCols: 4,
     });
     const ws2 = createStyledWorksheet(
       `ĐỐI SOÁT SỐ LIỆU — ${params.sheetTitle}`,
@@ -1354,7 +1415,8 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     );
     XLSX.utils.book_append_sheet(wb, ws1, 'DuLieu_MauImport');
     XLSX.utils.book_append_sheet(wb, ws2, 'DoiSoat_ChiTiet');
-    saveWorkbookToFile(wb, params.fileName);
+    const bytes = workbookToXlsxBytes(wb, []);
+    saveXlsxBytesToFile(bytes, params.fileName);
   };
 
   const handleExportUploadedDetailExcel = () => {
@@ -1462,12 +1524,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
           dg1: item.dienGiai1 || '',
           dg2: item.dienGiai2 || '',
           dg3: item.dienGiai3 || '',
-          statusLabel:
-            log.activeCount > 0
-              ? 'Đang hiệu lực'
-              : log.isDeleted
-              ? 'Đã xóa dữ liệu'
-              : 'Đã thay thế',
+          statusLabel: getLogDataStatusMeta(log).label,
           ghiChu: item.ghiChu || '',
         };
       }),
@@ -1621,6 +1678,47 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     }
   };
 
+  const handleRollbackLog = async (log: UploadLogEntry) => {
+    if (!canDeleteUploaded || !log.canRollback || log.isRolledBack || isRestoring) return;
+    const ok = await confirmDelete({
+      title: `Xác nhận hoàn tác lượt #${log.id}`,
+      targetName: `${log.tenFile} (${log.maCV})`,
+      targetType: 'Hoàn tác thao tác Ghi đè / Điều chỉnh',
+      message: `Hệ thống sẽ khôi phục lại toàn bộ dữ liệu TRƯỚC khi thực hiện lượt #${log.id} (đưa các dòng bị đè về giá trị cũ, gỡ các dòng mới thêm từ lượt này). Bạn có chắc chắn muốn hoàn tác không?`,
+      dangerNotice: 'Các dòng đã duyệt thanh toán (nếu có) vẫn được giữ nguyên. Thao tác hoàn tác sẽ tạo thêm 1 dòng lịch sử Khôi phục.',
+      confirmText: 'Xác nhận hoàn tác',
+      cancelText: 'Hủy bỏ',
+    });
+    if (!ok) return;
+
+    setIsRestoring(true);
+    try {
+      const res = await fetch(`/api/other-duties/rollback-log/${log.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          actor_ma_gv: currentAccount?.maGV,
+          actor_name: currentAccount?.fullName,
+          actor_email: currentAccount?.email,
+          actor_unit: currentAccount?.departmentName,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        showNotice(json.message || `Không thể hoàn tác lượt #${log.id}.`);
+        return;
+      }
+      showNotice(json.message || `Đã hoàn tác thành công lượt #${log.id}.`);
+      await onRefreshOtherDuties?.();
+      await fetchUploadLogs();
+      await fetchTrashItems();
+    } catch {
+      showNotice('Chưa kết nối được API khi hoàn tác dữ liệu.');
+    } finally {
+      setIsRestoring(false);
+    }
+  };
+
   const handleRestoreTrashRecords = async (idsToRestore: number[]) => {
     if (!canDeleteUploaded || idsToRestore.length === 0 || isRestoring) return;
     const ok = await confirmDelete({
@@ -1710,12 +1808,13 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
         .map((c) => c.trim().toUpperCase())
         .includes(targetCode);
       if (!matchesCode) return false;
+      if (!matchesLogActionFilter(l, logActionFilter)) return false;
       if (!q) return true;
-      const hayRaw = `${l.tenFile || ''} ${l.hoTen || ''} ${l.maGV || ''} ${l.noiDung || ''} ${l.tenDot || ''}`.toLowerCase();
+      const hayRaw = `${l.id} #${l.id} ${l.tenFile || ''} ${l.hoTen || ''} ${l.email || ''} ${l.donVi || ''} ${l.maGV || ''} ${l.noiDung || ''} ${l.tenDot || ''} ${l.hocKy || ''} ${l.namHoc || ''}`.toLowerCase();
       const hayNorm = normalizeOrgString(hayRaw);
       return hayRaw.includes(q) || Boolean(qNorm && hayNorm.includes(qNorm));
     });
-  }, [logDuty, accountScopedLogs, logSearchQuery]);
+  }, [logDuty, accountScopedLogs, logSearchQuery, logActionFilter]);
 
   const filteredLogDetailItems = useMemo(() => {
     if (!selectedLogEntry) return [];
@@ -1780,6 +1879,278 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     return dt.toLocaleString('vi-VN');
   };
 
+  const formatUploadTimeParts = (raw: string) => {
+    if (!raw) return { dateStr: '—', timeStr: '' };
+    const dt = new Date(raw);
+    if (isNaN(dt.getTime())) return { dateStr: raw, timeStr: '' };
+    return {
+      dateStr: dt.toLocaleDateString('vi-VN'),
+      timeStr: dt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    };
+  };
+
+  /** Bảng nhật ký chung với đầy đủ cột tách bạch cho cả Nhật ký hệ thống và Nhật ký trong Mẫu import. */
+  const renderAuditLogTable = ({
+    logs,
+    loading,
+    emptyText,
+    loadingText,
+    stickyBgClass = 'bg-slate-50',
+  }: {
+    logs: UploadLogEntry[];
+    loading: boolean;
+    emptyText: string;
+    loadingText: string;
+    stickyBgClass?: string;
+  }) => {
+    const colCount = 16;
+    return (
+      <table className="w-full border-collapse text-left text-[12.5px]">
+        <thead className={`sticky top-0 z-10 ${stickyBgClass} border-b border-slate-200 text-slate-700 font-bold text-[12px] uppercase tracking-wide`}>
+          <tr>
+            <th className="py-2.5 px-2.5 text-center border-r border-slate-200 w-12 whitespace-nowrap">STT</th>
+            <th className="py-2.5 px-2.5 text-center border-r border-slate-200 w-20 whitespace-nowrap">Mã lượt</th>
+            <th className="py-2.5 px-3 text-center border-r border-slate-200 w-28 whitespace-nowrap">Thời gian</th>
+            <th className="py-2.5 px-3 text-center border-r border-slate-200 w-28 whitespace-nowrap">Mã người TH</th>
+            <th className="py-2.5 px-3 border-r border-slate-200 min-w-[165px] whitespace-nowrap">Họ tên người TH</th>
+            <th className="py-2.5 px-3 border-r border-slate-200 min-w-[165px] whitespace-nowrap">Đơn vị TH</th>
+            <th className="py-2.5 px-3 text-center border-r border-slate-200 w-36 whitespace-nowrap">Loại thao tác</th>
+            <th className="py-2.5 px-2.5 text-center border-r border-slate-200 w-24 whitespace-nowrap">Mã CV</th>
+            <th className="py-2.5 px-3 border-r border-slate-200 min-w-[145px] whitespace-nowrap">Học kỳ / Đợt</th>
+            <th className="py-2.5 px-3 border-r border-slate-200 min-w-[180px] whitespace-nowrap">Tên file / Nguồn</th>
+            <th className="py-2.5 px-3 border-r border-slate-200 min-w-[240px] whitespace-nowrap">Nội dung ghi nhận</th>
+            <th className="py-2.5 px-3 border-r border-slate-200 min-w-[165px] whitespace-nowrap">Biến động</th>
+            <th className="py-2.5 px-3 text-right border-r border-slate-200 w-24 whitespace-nowrap">Số dòng</th>
+            <th className="py-2.5 px-3 text-right border-r border-slate-200 w-28 whitespace-nowrap">Tổng giờ QC</th>
+            <th className="py-2.5 px-3 text-center border-r border-slate-200 min-w-[165px] whitespace-nowrap">Trạng thái dữ liệu</th>
+            <th className="py-2.5 px-3 text-center min-w-[300px] whitespace-nowrap">Thao tác &amp; Đối soát</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {loading && logs.length === 0 ? (
+            <tr>
+              <td colSpan={colCount} className="py-12 text-center text-slate-500">
+                {loadingText}
+              </td>
+            </tr>
+          ) : logs.length === 0 ? (
+            <tr>
+              <td colSpan={colCount} className="py-12 text-center text-slate-500">
+                {emptyText}
+              </td>
+            </tr>
+          ) : (
+            logs.map((log, idx) => {
+              const actionMeta = getLogActionMeta(log);
+              const statusMeta = getLogDataStatusMeta(log);
+              const diffSummary = getLogChangeSummary(log);
+              const { dateStr, timeStr } = formatUploadTimeParts(log.thoiGian);
+              const hasChanges = diffSummary.total > 0;
+              const isAdjustmentRow =
+                log.loaiHanhDong === 'EDIT_ROW' ||
+                log.loaiHanhDong === 'DELETE_ROWS' ||
+                log.loaiHanhDong === 'DELETE_LOG' ||
+                log.loaiHanhDong === 'RESTORE';
+              const semesterLabel = [log.hocKy, log.namHoc].filter(Boolean).join(' · ');
+              const rowCountDisplay = log.soDong || log.chiTiet.length || 0;
+
+              return (
+                <tr key={log.id} className="hover:bg-slate-50/80 transition-colors">
+                  <td className="py-2.5 px-2.5 text-center font-mono text-slate-500 border-r border-slate-100 tabular-nums align-top">
+                    {idx + 1}
+                  </td>
+                  <td className="py-2.5 px-2.5 text-center border-r border-slate-100 whitespace-nowrap align-top">
+                    <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[11.5px] font-bold text-slate-700">
+                      #{log.id}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-center font-mono text-[12px] text-slate-700 border-r border-slate-100 whitespace-nowrap tabular-nums align-top">
+                    <div className="font-medium text-slate-800">{dateStr}</div>
+                    {timeStr && <div className="text-[11px] text-slate-500">{timeStr}</div>}
+                  </td>
+                  <td className="py-2.5 px-3 text-center font-mono border-r border-slate-100 whitespace-nowrap align-top">
+                    <span className="keep-btn-text font-semibold text-slate-800">{log.maGV || '—'}</span>
+                  </td>
+                  <td className="py-2.5 px-3 border-r border-slate-100 whitespace-nowrap align-top">
+                    <div className="font-medium text-slate-900">{stripAcademicTitle(log.hoTen || '') || '—'}</div>
+                    {log.email && <div className="text-[11px] text-slate-500">{log.email}</div>}
+                  </td>
+                  <td className="py-2.5 px-3 text-slate-700 border-r border-slate-100 whitespace-nowrap align-top">
+                    {log.donVi || '—'}
+                  </td>
+                  <td className="py-2.5 px-3 text-center border-r border-slate-100 whitespace-nowrap align-top">
+                    <span
+                      className={`keep-btn-text inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${actionMeta.badgeCls}`}
+                    >
+                      {actionMeta.label}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-2.5 text-center border-r border-slate-100 whitespace-nowrap align-top">
+                    <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[11.5px] font-bold text-slate-800">
+                      {log.maCV || '—'}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 border-r border-slate-100 whitespace-nowrap align-top">
+                    {semesterLabel ? (
+                      <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-medium">
+                        {semesterLabel}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                    {log.tenDot && log.tenDot !== semesterLabel && (
+                      <div className="text-[11px] text-slate-500 mt-0.5">{log.tenDot}</div>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-3 border-r border-slate-100 max-w-[240px] align-top">
+                    <span
+                      className="keep-btn-text block truncate font-mono text-[11.5px] text-slate-700"
+                      title={log.tenFile || '—'}
+                    >
+                      {log.tenFile || '—'}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-slate-800 border-r border-slate-100 max-w-[330px] align-top">
+                    <div className="leading-snug">{log.noiDung || '—'}</div>
+                  </td>
+                  <td className="py-2.5 px-3 border-r border-slate-100 align-top whitespace-nowrap">
+                    {hasChanges ? (
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {diffSummary.added > 0 && (
+                            <span className="keep-btn-text inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">
+                              +{diffSummary.added} thêm
+                            </span>
+                          )}
+                          {diffSummary.updated > 0 && (
+                            <span className="keep-btn-text inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold">
+                              ~{diffSummary.updated} sửa
+                            </span>
+                          )}
+                          {diffSummary.deleted > 0 && (
+                            <span className="keep-btn-text inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold">
+                              -{diffSummary.deleted} xóa
+                            </span>
+                          )}
+                        </div>
+                        {diffSummary.previewCodes.length > 0 && (
+                          <div className="text-[11px] font-mono text-slate-500">
+                            {diffSummary.previewCodes.join(', ')}
+                            {diffSummary.extraCount > 0 ? ` +${diffSummary.extraCount} GV` : ''}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">—</span>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono border-r border-slate-100 whitespace-nowrap tabular-nums align-top">
+                    <span className="keep-btn-text font-semibold text-slate-800">
+                      {rowCountDisplay.toLocaleString('vi-VN')}
+                    </span>{' '}
+                    <span className="text-[11px] text-slate-500">dòng</span>
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono font-semibold border-r border-slate-100 whitespace-nowrap tabular-nums align-top">
+                    <span className="keep-btn-text font-semibold text-[#005325]">
+                      {Number(log.tongGioQC || 0).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-center border-r border-slate-100 whitespace-nowrap align-top">
+                    <span
+                      className={`keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold ${statusMeta.badgeCls}`}
+                    >
+                      {statusMeta.label}
+                    </span>
+                  </td>
+                  <td className="py-2.5 px-3 text-center whitespace-nowrap align-top">
+                    <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
+                      {canDeleteUploaded && log.canRollback && !log.isRolledBack && (
+                        <button
+                          type="button"
+                          disabled={isRestoring}
+                          onClick={() => handleRollbackLog(log)}
+                          className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[12px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                          title="Hoàn tác lượt ghi đè/điều chỉnh này về trạng thái Trước đó"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-indigo-700" />
+                          <span className="keep-btn-text">Hoàn tác</span>
+                        </button>
+                      )}
+                      {canDeleteUploaded && (log.restorableCount || 0) > 0 && (
+                        <button
+                          type="button"
+                          disabled={isRestoring}
+                          onClick={() => handleRestoreFromLog(log)}
+                          className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#005325] border border-emerald-200 text-[12px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                          title="Khôi phục lại các bản ghi đã xóa thuộc lượt này"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span className="keep-btn-text">Khôi phục ({log.restorableCount})</span>
+                        </button>
+                      )}
+                      {hasChanges && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!logDuty) setLogDuty(resolveDutyForLog(log));
+                            setLogDetailSearch('');
+                            setLogDetailTab('changes');
+                            setSelectedLogEntry(log);
+                          }}
+                          className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[12px] font-semibold cursor-pointer transition-colors"
+                          title="Xem chi tiết chỗ đã thay đổi (Trước → Sau)"
+                        >
+                          <GitCompare className="w-3.5 h-3.5 text-amber-700" />
+                          <span className="keep-btn-text">Chỗ thay đổi ({diffSummary.total})</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!logDuty) setLogDuty(resolveDutyForLog(log));
+                          setLogDetailSearch('');
+                          setLogDetailTab(hasChanges && isAdjustmentRow ? 'changes' : 'data');
+                          setSelectedLogEntry(log);
+                        }}
+                        className="keep-btn inline-flex items-center justify-center gap-1.5 h-[28px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[12px] font-medium cursor-pointer transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span className="keep-btn-text">Xem ({log.chiTiet.length || log.soDong})</span>
+                      </button>
+                      {log.chiTiet.length > 0 && !isAdjustmentRow && (
+                        <button
+                          type="button"
+                          onClick={() => handleExportUploadLogExcel(log)}
+                          className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-[12px] font-medium cursor-pointer transition-colors"
+                          title="Tải file Excel lượt upload này để đối soát hoặc import lại"
+                        >
+                          <FileDown className="w-3.5 h-3.5 text-slate-600" />
+                          <span className="keep-btn-text">Xuất Excel</span>
+                        </button>
+                      )}
+                      {canDeleteUploaded && log.activeCount > 0 && !isAdjustmentRow && (
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() => handleDeleteUploadLogBatch(log)}
+                          className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[12px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
+                          title="Xóa toàn bộ dữ liệu đã upload của lượt này"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span className="keep-btn-text">Xóa lượt này</span>
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    );
+  };
+
   const uploadLogModal = logDuty && (
     <div
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
@@ -1787,11 +2158,12 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
         setLogDuty(null);
         setSelectedLogEntry(null);
         setLogSearchQuery('');
+        setLogActionFilter('ALL');
         setLogDetailSearch('');
       }}
     >
       <div
-        className="bg-white w-full max-w-6xl max-h-[90vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+        className="bg-white w-full max-w-[96vw] xl:max-w-[1440px] max-h-[90vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
@@ -1875,13 +2247,28 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                 )}
               </>
             ) : (
-              <input
-                type="search"
-                value={logSearchQuery}
-                onChange={(e) => setLogSearchQuery(e.target.value)}
-                placeholder="Tìm tên file, mã/tên người upload, nội dung..."
-                className="h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white text-[12px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005325] w-64"
-              />
+              <div className="flex items-center gap-2 flex-wrap">
+                <select
+                  value={logActionFilter}
+                  onChange={(e) => setLogActionFilter(e.target.value as typeof logActionFilter)}
+                  className="h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white text-[12px] text-slate-800 focus:outline-none focus:border-[#005325] cursor-pointer"
+                  aria-label="Lọc theo loại thao tác"
+                >
+                  <option value="ALL">Tất cả thao tác</option>
+                  <option value="UPLOAD">Upload file mới</option>
+                  <option value="REIMPORT_UPDATE">Import điều chỉnh</option>
+                  <option value="EDIT_ROW">Điều chỉnh dòng</option>
+                  <option value="DELETE">Xóa dữ liệu</option>
+                  <option value="RESTORE">Khôi phục</option>
+                </select>
+                <input
+                  type="search"
+                  value={logSearchQuery}
+                  onChange={(e) => setLogSearchQuery(e.target.value)}
+                  placeholder="Tìm lượt #ID, tên file, người TH, đơn vị..."
+                  className="h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white text-[12px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005325] w-64"
+                />
+              </div>
             )}
             <button
               type="button"
@@ -1889,6 +2276,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                 setLogDuty(null);
                 setSelectedLogEntry(null);
                 setLogSearchQuery('');
+                setLogActionFilter('ALL');
                 setLogDetailSearch('');
               }}
               className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 cursor-pointer"
@@ -2076,172 +2464,13 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
             </table>
             )
           ) : (
-            <table className="w-full border-collapse text-left text-[12.5px]">
-              <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-slate-700 font-bold text-[12px]">
-                <tr>
-                  <th className="py-2.5 px-3 text-center border-r border-slate-200 w-14">STT</th>
-                  <th className="py-2.5 px-3 text-center border-r border-slate-200 w-32">Mã người TH</th>
-                  <th className="py-2.5 px-3 border-r border-slate-200 min-w-[160px]">Tên người thực hiện</th>
-                  <th className="py-2.5 px-3 border-r border-slate-200 min-w-[280px]">Nội dung & Thay đổi</th>
-                  <th className="py-2.5 px-3 text-right border-r border-slate-200 w-28">Tổng giờ QC</th>
-                  <th className="py-2.5 px-3 text-center border-r border-slate-200 w-44">Thời gian</th>
-                  <th className="py-2.5 px-3 text-center border-slate-200 min-w-[290px]">Chi tiết & Đối soát</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {isLoadingLogs ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-500">
-                      Đang tải nhật ký upload...
-                    </td>
-                  </tr>
-                ) : dutyLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-500">
-                      Chưa có nhật ký upload hoặc điều chỉnh nào phù hợp cho biểu mẫu {logDuty.maCV}.
-                    </td>
-                  </tr>
-                ) : (
-                  dutyLogs.map((log, idx) => {
-                    const actionMeta = getLogActionMeta(log);
-                    const hasChanges = Array.isArray(log.thayDoi) && log.thayDoi.length > 0;
-                    const isAdjustmentRow =
-                      log.loaiHanhDong === 'EDIT_ROW' ||
-                      log.loaiHanhDong === 'DELETE_ROWS' ||
-                      log.loaiHanhDong === 'DELETE_LOG';
-
-                    return (
-                      <tr key={log.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 text-center font-mono text-slate-500 border-r border-slate-100 tabular-nums">
-                          {idx + 1}
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono font-semibold text-slate-800 border-r border-slate-100 whitespace-nowrap">
-                          {log.maGV || '—'}
-                        </td>
-                        <td className="py-2.5 px-3 font-medium text-slate-900 border-r border-slate-100 whitespace-nowrap">
-                          <div>{stripAcademicTitle(log.hoTen || '') || '—'}</div>
-                          {log.donVi && (
-                            <div className="text-[11px] font-normal text-slate-500">{log.donVi}</div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-700 border-r border-slate-100">
-                          <div className="flex items-start gap-2 flex-wrap">
-                            <span
-                              className={`keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold shrink-0 ${actionMeta.badgeCls}`}
-                            >
-                              {actionMeta.label}
-                            </span>
-                            <span className="font-medium text-slate-800">{log.noiDung}</span>
-                          </div>
-                          <div className="flex items-center gap-2 flex-wrap mt-1">
-                            {(log.hocKy || log.namHoc) && (
-                              <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-medium">
-                                {[log.hocKy, log.namHoc].filter(Boolean).join(' · ')}
-                              </span>
-                            )}
-                            {log.tenFile && (
-                              <span className="keep-btn-text text-[11.5px] font-mono text-slate-500">{log.tenFile}</span>
-                            )}
-                            {!isAdjustmentRow &&
-                              (log.activeCount > 0 ? (
-                                <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">
-                                  Đang có {log.activeCount} dòng
-                                </span>
-                              ) : log.isDeleted ? (
-                                <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold">
-                                  Đã xóa dữ liệu
-                                </span>
-                              ) : (
-                                <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[11px] font-medium">
-                                  Đã thay thế (0 dòng)
-                                </span>
-                              ))}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono font-semibold border-r border-slate-100 whitespace-nowrap tabular-nums">
-                          <span className="keep-btn-text font-semibold text-[#005325]">
-                            {Number(log.tongGioQC || 0).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono text-[12px] text-slate-600 border-r border-slate-100 whitespace-nowrap tabular-nums">
-                          {formatUploadTime(log.thoiGian)}
-                        </td>
-                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
-                            {hasChanges && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setLogDetailSearch('');
-                                  setLogDetailTab('changes');
-                                  setSelectedLogEntry(log);
-                                }}
-                                className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[12px] font-semibold cursor-pointer transition-colors"
-                                title="Xem chi tiết các chỗ đã thay đổi (Trước → Sau)"
-                              >
-                                <GitCompare className="w-3.5 h-3.5 text-amber-700" />
-                                <span className="keep-btn-text">
-                                  Chỗ thay đổi ({log.thayDoi!.length})
-                                </span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLogDetailSearch('');
-                                setLogDetailTab(hasChanges && isAdjustmentRow ? 'changes' : 'data');
-                                setSelectedLogEntry(log);
-                              }}
-                              className="keep-btn inline-flex items-center justify-center gap-1.5 h-[28px] px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[12px] font-medium cursor-pointer transition-colors"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span className="keep-btn-text">
-                                Xem ({log.chiTiet.length || log.soDong} dòng)
-                              </span>
-                            </button>
-                            {log.chiTiet.length > 0 && !isAdjustmentRow && (
-                              <button
-                                type="button"
-                                onClick={() => handleExportUploadLogExcel(log)}
-                                className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-[12px] font-medium cursor-pointer transition-colors"
-                                title="Tải file Excel lượt upload này để đối soát hoặc import lại"
-                              >
-                                <FileDown className="w-3.5 h-3.5 text-slate-600" />
-                                <span className="keep-btn-text">Xuất Excel</span>
-                              </button>
-                            )}
-                            {canDeleteUploaded && log.activeCount > 0 && !isAdjustmentRow && (
-                              <button
-                                type="button"
-                                disabled={isDeleting}
-                                onClick={() => handleDeleteUploadLogBatch(log)}
-                                className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[12px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                                title="Xóa toàn bộ dữ liệu đã upload của lượt này"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span className="keep-btn-text">Xóa lượt này</span>
-                              </button>
-                            )}
-                            {canDeleteUploaded && (log.restorableCount || 0) > 0 && (
-                              <button
-                                type="button"
-                                disabled={isRestoring}
-                                onClick={() => handleRestoreFromLog(log)}
-                                className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#005325] border border-emerald-200 text-[12px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                                title="Khôi phục lại các bản ghi đã xóa thuộc lượt này"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span className="keep-btn-text">Khôi phục ({log.restorableCount})</span>
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+            renderAuditLogTable({
+              logs: dutyLogs,
+              loading: isLoadingLogs,
+              loadingText: 'Đang tải nhật ký upload...',
+              emptyText: `Chưa có nhật ký upload hoặc điều chỉnh nào phù hợp cho biểu mẫu ${logDuty.maCV}.`,
+              stickyBgClass: 'bg-slate-100',
+            })
           )}
         </div>
 
@@ -3035,6 +3264,25 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
 
             {/* Bảng xem cấu trúc mẫu dạng 1 trang đầy đủ */}
             <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs shrink-0">
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+                    <span className="w-3 h-3 rounded bg-[#FEF08A] border border-amber-400 inline-block" />
+                    <span>Cột bắt buộc nhập liệu</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+                    <span className="w-3 h-3 rounded bg-[#005325] inline-block" />
+                    <span>Cột tự động điền theo Mã GV</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+                    <span className="w-3 h-3 rounded bg-[#14532D] inline-block" />
+                    <span>Diễn giải &amp; Ghi chú bổ sung</span>
+                  </span>
+                </div>
+                <span className="text-slate-500">
+                  Cố định tiêu đề &amp; 4 cột đầu khi cuộn Excel · Hàng biến ẩn gán cứng cột
+                </span>
+              </div>
               {isLoadingPreview ? (
                 <div className="py-12 text-center text-[13px] text-slate-500">
                   Đang tải dữ liệu xem trước mẫu...
@@ -3049,7 +3297,9 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                             key={col.key}
                             className={`keep-thead-color py-2.5 px-3 border-b border-r border-slate-200 whitespace-nowrap font-bold ${
                               col.isYellow
-                                ? 'bg-[#FFFF99] text-slate-900'
+                                ? 'bg-[#FEF08A] text-slate-900'
+                                : col.isOptionalInput
+                                ? 'bg-[#14532D] text-white'
                                 : 'bg-[#005325] text-white'
                             }`}
                           >
@@ -3062,16 +3312,19 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                       {previewModel.previewRows.map((r, rIdx) => (
                         <tr key={rIdx} className="hover:bg-slate-50">
                           {r.map((val, cIdx) => {
+                            const colMeta = previewModel.columns[cIdx];
                             const alignClass =
-                              previewModel.columns[cIdx]?.align === 'center'
+                              colMeta?.align === 'center'
                                 ? 'text-center'
-                                : previewModel.columns[cIdx]?.align === 'right'
+                                : colMeta?.align === 'right'
                                 ? 'text-right'
                                 : 'text-left';
                             return (
                               <td
                                 key={cIdx}
-                                className={`py-2.5 px-3 border-r border-slate-100 whitespace-nowrap text-slate-700 ${alignClass}`}
+                                className={`py-2.5 px-3 border-r border-slate-100 whitespace-nowrap text-slate-700 ${alignClass} ${
+                                  colMeta?.isYellow ? 'bg-amber-50/45 font-medium text-slate-900' : ''
+                                }`}
                               >
                                 {val === '' ? <span className="text-slate-400 italic">(nhập liệu)</span> : val}
                               </td>
@@ -3084,7 +3337,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                 </div>
               )}
               <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-[12px] text-slate-500">
-                Hiển thị dòng giảng viên mẫu đầu tiên theo phạm vi; khi bấm <strong>Tải mẫu</strong> hệ thống xuất toàn bộ danh sách giảng viên kèm công thức Excel.
+                Hiển thị trước tối đa 8 giảng viên đầu theo phạm vi; khi bấm <strong>Tải mẫu</strong> hệ thống xuất đủ danh sách giảng viên kèm công thức Excel, khóa xóa hàng và ẩn dòng biến kỹ thuật.
               </div>
             </div>
           </div>
@@ -3092,41 +3345,95 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
       );
     }
 
+    const uploadedDutyCount = visibleDuties.filter(
+      (d) => (uploadedStatsMap.get(String(d.maCV || '').trim().toUpperCase())?.count || 0) > 0
+    ).length;
+    const pendingDutyCount = Math.max(0, visibleDuties.length - uploadedDutyCount);
+
     return (
       <div className="flex-1 min-w-0 min-h-0 bg-slate-50/50 overflow-y-auto p-4 sm:p-6">
         <div className="space-y-4">
           {/* Header bar */}
-          <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-2xs shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-[#005325] shrink-0">
-                <FileSpreadsheet className="w-5 h-5" />
+          <div className="bg-white border border-slate-200 rounded-2xl px-5 py-4 shadow-2xs shrink-0 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-[#005325] shrink-0">
+                  <FileSpreadsheet className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="text-[16px] font-bold text-slate-900">
+                      Mẫu import — Công tác khác
+                    </h2>
+                    <span className="text-[12px] font-mono px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 tabular-nums">
+                      {filteredTemplateDuties.length}/{visibleDuties.length} mẫu
+                    </span>
+                  </div>
+                  <p className="text-[12px] text-slate-500 mt-0.5">
+                    Kỳ hiện tại: <span className="font-semibold text-slate-700">{currentPeriodName}</span> · Quy trình: <span className="font-medium text-slate-700">1. Tải mẫu Excel</span> → <span className="font-medium text-slate-700">2. Điền cột Vàng</span> → <span className="font-medium text-slate-700">3. Import lên hệ thống</span>
+                  </p>
+                </div>
               </div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h2 className="text-[16px] font-bold text-slate-900">
-                  Mẫu import — Công tác khác
-                </h2>
-                <span className="text-[12px] font-mono px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 tabular-nums">
-                  {filteredTemplateDuties.length}/{visibleDuties.length} mẫu
-                </span>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <input
+                  type="search"
+                  value={templateSearch}
+                  onChange={(e) => setTemplateSearch(e.target.value)}
+                  placeholder="Tìm mã CV, tên biểu mẫu, ĐVT..."
+                  className="h-[34px] px-3 rounded-lg border border-slate-300 bg-white text-[12.5px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005325] w-56"
+                />
+                <button
+                  type="button"
+                  onClick={() => onChangeMode('nhat_ky')}
+                  className="h-[34px] px-3.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <History className="w-4 h-4 text-rose-600" />
+                  <span>Nhật ký hệ thống</span>
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
-              <input
-                type="search"
-                value={templateSearch}
-                onChange={(e) => setTemplateSearch(e.target.value)}
-                placeholder="Tìm mã CV hoặc tên biểu mẫu..."
-                className="h-[34px] px-3 rounded-lg border border-slate-300 bg-white text-[12.5px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005325] w-56"
-              />
-              <button
-                type="button"
-                onClick={() => onChangeMode('tong_quan')}
-                className="h-[34px] px-3.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <Layers className="w-4 h-4" />
-                <span>Xem Thống kê</span>
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-[12px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setTemplateStatusFilter('ALL')}
+                  className={`h-[28px] px-3 rounded-lg cursor-pointer transition-colors ${
+                    templateStatusFilter === 'ALL'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Tất cả ({visibleDuties.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTemplateStatusFilter('UPLOADED')}
+                  className={`h-[28px] px-3 rounded-lg cursor-pointer transition-colors ${
+                    templateStatusFilter === 'UPLOADED'
+                      ? 'bg-white text-[#005325] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Đã upload ({uploadedDutyCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTemplateStatusFilter('PENDING')}
+                  className={`h-[28px] px-3 rounded-lg cursor-pointer transition-colors ${
+                    templateStatusFilter === 'PENDING'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Chưa upload ({pendingDutyCount})
+                </button>
+              </div>
+
+              <div className="text-[11.5px] text-slate-500">
+                File tải xuống đã cố định cột theo biến ẩn và khóa chống xóa nhầm dòng
+              </div>
             </div>
           </div>
 
@@ -3152,11 +3459,11 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[12px] font-bold text-slate-700 uppercase tracking-wide">
-                    <th className="py-3 px-4 w-16 text-center">STT</th>
-                    <th className="py-3 px-4 w-32 text-center">Mã CV</th>
-                    <th className="py-3 px-4">Tên biểu mẫu</th>
-                    <th className="py-3 px-4 w-48 text-center">Trạng thái</th>
-                    <th className="py-3 px-4 w-80 text-center">Thao tác</th>
+                    <th className="py-3 px-3.5 w-14 text-center border-r border-slate-200">STT</th>
+                    <th className="py-3 px-3.5 w-28 text-center border-r border-slate-200">Mã CV</th>
+                    <th className="py-3 px-4 min-w-[260px] border-r border-slate-200">Tên biểu mẫu &amp; Nhóm công tác</th>
+                    <th className="py-3 px-4 w-48 text-center border-r border-slate-200 whitespace-nowrap">Trạng thái dữ liệu</th>
+                    <th className="py-3 px-4 w-[1%] whitespace-nowrap text-center">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[13px]">
@@ -3175,18 +3482,28 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                       const isUploaded = Boolean(dutyStats && dutyStats.count > 0);
                       return (
                         <tr key={duty.maCV} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-2.5 px-4 text-center font-mono font-semibold text-slate-600 tabular-nums">
+                          <td className="py-2.5 px-3.5 text-center font-mono font-semibold text-slate-500 border-r border-slate-100 tabular-nums">
                             {idx + 1}
                           </td>
-                          <td className="py-2.5 px-4 text-center">
+                          <td className="py-2.5 px-3.5 text-center border-r border-slate-100 whitespace-nowrap">
                             <span className="keep-btn-text inline-flex items-center px-2.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[12px] font-bold text-slate-800">
                               {duty.maCV}
                             </span>
                           </td>
-                          <td className="py-2.5 px-4 font-semibold text-slate-900">
-                            Mẫu import {duty.tenCV}
+                          <td className="py-2.5 px-4 border-r border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPreview(duty)}
+                              className="keep-btn text-left font-semibold text-slate-900 hover:text-[#005325] hover:underline cursor-pointer transition-colors"
+                              title={`Xem cấu trúc mẫu Excel ${duty.maCV}`}
+                            >
+                              <span className="keep-btn-text">Mẫu import {duty.tenCV}</span>
+                            </button>
+                            {duty.nhomCV && (
+                              <div className="text-[11.5px] text-slate-500 mt-0.5">{duty.nhomCV}</div>
+                            )}
                           </td>
-                          <td className="py-2.5 px-4 text-center whitespace-nowrap">
+                          <td className="py-2.5 px-4 text-center border-r border-slate-100 whitespace-nowrap">
                             {isUploaded && dutyStats ? (
                               <span className="keep-btn-text inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11.5px] font-semibold tabular-nums">
                                 <CheckCircle2 className="w-3 h-3 shrink-0" />
@@ -3200,8 +3517,8 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-4">
-                            <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3399,8 +3716,8 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                 type="search"
                 value={sysLogSearch}
                 onChange={(e) => setSysLogSearch(e.target.value)}
-                placeholder="Tìm mã/tên người thực hiện, GV, nội dung..."
-                className="h-[34px] px-3 rounded-lg border border-slate-300 bg-white text-[12.5px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005325] w-60"
+                placeholder="Tìm mã lượt #ID, file, người TH, đơn vị..."
+                className="h-[34px] px-3 rounded-lg border border-slate-300 bg-white text-[12.5px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#005325] w-64"
               />
             </div>
 
@@ -3592,149 +3909,13 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
         /* Bảng nhật ký tập trung */
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[12.5px]">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[12px] font-bold text-slate-700 uppercase tracking-wide">
-                  <th className="py-3 px-3 text-center w-12 border-r border-slate-200">STT</th>
-                  <th className="py-3 px-3 text-center w-40 border-r border-slate-200">Thời gian</th>
-                  <th className="py-3 px-3 text-center w-28 border-r border-slate-200">Mã người TH</th>
-                  <th className="py-3 px-3 min-w-[165px] border-r border-slate-200">Tên người thực hiện</th>
-                  <th className="py-3 px-3 text-center w-24 border-r border-slate-200">Mã CV</th>
-                  <th className="py-3 px-3 min-w-[290px] border-r border-slate-200">Nội dung & Thay đổi</th>
-                  <th className="py-3 px-3 text-right w-28 border-r border-slate-200">Giờ QC</th>
-                  <th className="py-3 px-3 text-center min-w-[290px]">Chi tiết & Khôi phục</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {isLoadingLogs && systemAuditLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-500">
-                      Đang tải nhật ký hệ thống Công tác khác...
-                    </td>
-                  </tr>
-                ) : systemAuditLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-500">
-                      Chưa có nhật ký thao tác nào khớp điều kiện lọc.
-                    </td>
-                  </tr>
-                ) : (
-                  systemAuditLogs.map((log, idx) => {
-                    const actionMeta = getLogActionMeta(log);
-                    const hasChanges = Array.isArray(log.thayDoi) && log.thayDoi.length > 0;
-                    const isAdjustmentRow =
-                      log.loaiHanhDong === 'EDIT_ROW' ||
-                      log.loaiHanhDong === 'DELETE_ROWS' ||
-                      log.loaiHanhDong === 'DELETE_LOG' ||
-                      log.loaiHanhDong === 'RESTORE';
-
-                    return (
-                      <tr key={log.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-3 text-center font-mono text-slate-500 border-r border-slate-100 tabular-nums">
-                          {idx + 1}
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono text-[12px] text-slate-600 border-r border-slate-100 whitespace-nowrap tabular-nums">
-                          {formatUploadTime(log.thoiGian)}
-                        </td>
-                        <td className="py-2.5 px-3 text-center font-mono font-semibold text-slate-800 border-r border-slate-100 whitespace-nowrap">
-                          {log.maGV || '—'}
-                        </td>
-                        <td className="py-2.5 px-3 font-medium text-slate-900 border-r border-slate-100 whitespace-nowrap">
-                          <div>{stripAcademicTitle(log.hoTen || '') || '—'}</div>
-                          {log.donVi && <div className="text-[11px] font-normal text-slate-500">{log.donVi}</div>}
-                        </td>
-                        <td className="py-2.5 px-3 text-center border-r border-slate-100 whitespace-nowrap">
-                          <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[11.5px] font-bold text-slate-800">
-                            {log.maCV || '—'}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-700 border-r border-slate-100">
-                          <div className="flex items-start gap-2 flex-wrap">
-                            <span
-                              className={`keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full border text-[11px] font-semibold shrink-0 ${actionMeta.badgeCls}`}
-                            >
-                              {actionMeta.label}
-                            </span>
-                            <span className="font-medium text-slate-800">{log.noiDung}</span>
-                          </div>
-                          <div className="flex items-center gap-2 flex-wrap mt-1">
-                            {(log.hocKy || log.namHoc) && (
-                              <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-medium">
-                                {[log.hocKy, log.namHoc].filter(Boolean).join(' · ')}
-                              </span>
-                            )}
-                            {log.tenFile && (
-                              <span className="keep-btn-text text-[11px] font-mono text-slate-500">{log.tenFile}</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-3 text-right font-mono font-semibold border-r border-slate-100 whitespace-nowrap tabular-nums">
-                          <span className="keep-btn-text font-semibold text-[#005325]">
-                            {Number(log.tongGioQC || 0).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}
-                          </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
-                            {canDeleteUploaded && (log.restorableCount || 0) > 0 && (
-                              <button
-                                type="button"
-                                disabled={isRestoring}
-                                onClick={() => handleRestoreFromLog(log)}
-                                className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#005325] border border-emerald-200 text-[12px] font-semibold cursor-pointer transition-colors disabled:opacity-50"
-                                title="Khôi phục lại các bản ghi đã xóa thuộc lượt này"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span className="keep-btn-text">Khôi phục ({log.restorableCount})</span>
-                              </button>
-                            )}
-                            {hasChanges && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setLogDuty(resolveDutyForLog(log));
-                                  setLogDetailSearch('');
-                                  setLogDetailTab('changes');
-                                  setSelectedLogEntry(log);
-                                }}
-                                className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[12px] font-semibold cursor-pointer transition-colors"
-                                title="Xem chi tiết chỗ đã thay đổi (Trước → Sau)"
-                              >
-                                <GitCompare className="w-3.5 h-3.5 text-amber-700" />
-                                <span className="keep-btn-text">Chỗ thay đổi ({log.thayDoi!.length})</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setLogDuty(resolveDutyForLog(log));
-                                setLogDetailSearch('');
-                                setLogDetailTab(hasChanges && isAdjustmentRow ? 'changes' : 'data');
-                                setSelectedLogEntry(log);
-                              }}
-                              className="keep-btn inline-flex items-center justify-center gap-1.5 h-[28px] px-2.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[12px] font-medium cursor-pointer transition-colors"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span className="keep-btn-text">Xem ({log.chiTiet.length || log.soDong})</span>
-                            </button>
-                            {log.chiTiet.length > 0 && !isAdjustmentRow && (
-                              <button
-                                type="button"
-                                onClick={() => handleExportUploadLogExcel(log)}
-                                className="keep-btn inline-flex items-center justify-center gap-1 h-[28px] px-2.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-[12px] font-medium cursor-pointer transition-colors"
-                                title="Tải file Excel lượt upload này để đối soát hoặc import lại"
-                              >
-                                <FileDown className="w-3.5 h-3.5 text-slate-600" />
-                                <span className="keep-btn-text">Xuất Excel</span>
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+            {renderAuditLogTable({
+              logs: systemAuditLogs,
+              loading: isLoadingLogs,
+              loadingText: 'Đang tải nhật ký hệ thống Công tác khác...',
+              emptyText: 'Chưa có nhật ký thao tác nào khớp điều kiện lọc.',
+              stickyBgClass: 'bg-slate-50',
+            })}
           </div>
         </div>
         )}
@@ -3767,11 +3948,11 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => onChangeMode('tong_quan')}
+                onClick={() => onChangeMode('xem_chi_tiet')}
                 className="h-[34px] px-3.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Layers className="w-4 h-4" />
-                <span>Xem Thống kê</span>
+                <span>Tổng quan</span>
               </button>
               <button
                 type="button"

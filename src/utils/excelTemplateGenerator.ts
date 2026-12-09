@@ -11,6 +11,8 @@ import {
   SheetConditionalFormat,
   SheetDataValidation,
   SheetEditableRange,
+  SheetFreezePane,
+  WorkbookDefinedName,
 } from './excelDataValidation';
 
 /**
@@ -40,29 +42,43 @@ export interface TemplateColumn {
   header: string; // Tên hiển thị (Dòng 8), ví dụ: 'Họ tên giảng viên'
   key: string;    // Mã trường dữ liệu (Dòng 9), ví dụ: 'ho_va_ten'
   width: number;  // Độ rộng cột wch
-  isYellow?: boolean; // Ô màu vàng nhạt #FFFF99 như trong ảnh mẫu
+  isYellow?: boolean; // Cột bắt buộc nhập liệu (nền vàng kem dịu #FEF08A)
+  isOptionalInput?: boolean; // Cột bổ sung / ghi chú mở (nền xanh rêu #14532D)
   align?: 'left' | 'center' | 'right';
   editable?: boolean; // Cho phép nhập liệu khi bảo vệ sheet (không cho xóa hàng)
 }
 
 const worksheetEditableMeta = new WeakMap<
   XLSX.WorkSheet,
-  { startRow: number; endRow: number; colIndices: number[] }
+  { startRow: number; endRow: number; colIndices: number[]; freezeTopRow?: number; freezeLeftCols?: number }
 >();
 
+const workbookDefinedNamesMeta = new WeakMap<XLSX.WorkBook, WorkbookDefinedName[]>();
+
+const registerWorkbookDefinedName = (wb: XLSX.WorkBook, name: string, formula: string) => {
+  const existing = workbookDefinedNamesMeta.get(wb) || [];
+  if (!existing.some((d) => d.name === name)) {
+    workbookDefinedNamesMeta.set(wb, [...existing, { name, formula }]);
+  }
+};
+
 const EXPLANATION_COLUMNS: TemplateColumn[] = [
-  { header: 'Diễn giải 1', key: 'dien_giai_1', width: 28, align: 'left', editable: true },
-  { header: 'Diễn giải 2', key: 'dien_giai_2', width: 28, align: 'left', editable: true },
-  { header: 'Diễn giải 3', key: 'dien_giai_3', width: 28, align: 'left', editable: true },
+  { header: 'Diễn giải 1', key: 'dien_giai_1', width: 26, align: 'left', isOptionalInput: true, editable: true },
+  { header: 'Diễn giải 2', key: 'dien_giai_2', width: 26, align: 'left', isOptionalInput: true, editable: true },
+  { header: 'Diễn giải 3', key: 'dien_giai_3', width: 26, align: 'left', isOptionalInput: true, editable: true },
 ];
 
 export interface StyledWorksheetOptions {
   subTitle?: string;
+  guideText?: string;
   unitName?: string;
   documentNo?: string;
   locationDate?: string;
   hasSignatures?: boolean;
   groupByColIndex?: number; // Tô màu nền xám/trắng xen kẽ theo nhóm giá trị cột (VD: 1 = Mã giảng viên)
+  showFieldKeysRow?: boolean; // Mặc định false: ẩn dòng 9 (hàng biến kỹ thuật) để bảng đẹp, vẫn giữ trong XML để gán cố định cột khi import
+  freezeTopRow?: number; // Số hàng cố định phía trên khi cuộn
+  freezeLeftCols?: number; // Số cột cố định bên trái khi cuộn
 }
 
 const thinBorder = {
@@ -122,7 +138,10 @@ export const createStyledWorksheet = (
   const row5 = new Array(colCount).fill('');
   row5[0] = subTitle; // Phụ đề học kỳ / năm học
 
-  const row6 = new Array(colCount).fill(''); // Khoảng trống đệm
+  const row6 = new Array(colCount).fill(''); // Dòng hướng dẫn nhập liệu ngắn (hoặc đệm)
+  if (options?.guideText) {
+    row6[0] = options.guideText;
+  }
 
   const row7 = columns.map((c) => c.header); // Headers tiếng Việt
   const row8 = columns.map((c) => c.key);    // System field keys
@@ -196,9 +215,10 @@ export const createStyledWorksheet = (
     { s: { r: 0, c: splitCol }, e: { r: 0, c: colCount - 1 } },
     { s: { r: 1, c: splitCol }, e: { r: 1, c: colCount - 1 } },
     { s: { r: 2, c: splitCol }, e: { r: 2, c: colCount - 1 } },
-    // Tiêu đề & phụ đề
+    // Tiêu đề & phụ đề & hướng dẫn (nếu có)
     { s: { r: 4, c: 0 }, e: { r: 4, c: colCount - 1 } },
     { s: { r: 5, c: 0 }, e: { r: 5, c: colCount - 1 } },
+    ...(options?.guideText ? [{ s: { r: 6, c: 0 }, e: { r: 6, c: colCount - 1 } }] : []),
   ];
 
   if (withSignatures && sigStartRow > 0) {
@@ -221,16 +241,16 @@ export const createStyledWorksheet = (
   ws['!merges'] = merges;
 
   // 3. Chiều cao các hàng (Rows height)
-  const rowsHeights: { hpx: number }[] = [
+  const rowsHeights: { hpx: number; hidden?: boolean }[] = [
     { hpx: 24 }, // R0: ĐH Tây Đô / Quốc hiệu
     { hpx: 22 }, // R1: Đơn vị / Độc lập
     { hpx: 20 }, // R2: Số / Cần Thơ
     { hpx: 10 }, // R3: Đệm
     { hpx: 36 }, // R4: Tiêu đề chính
     { hpx: 22 }, // R5: Phụ đề
-    { hpx: 10 }, // R6: Đệm
+    { hpx: options?.guideText ? 21 : 10 }, // R6: Hướng dẫn ngắn hoặc đệm
     { hpx: 34 }, // R7: Headers tiếng Việt
-    { hpx: 20 }, // R8: Field keys
+    { hpx: 20, hidden: !options?.showFieldKeysRow }, // R8 (Dòng 9): Hàng biến kỹ thuật (ẩn mặc định khi mở Excel, vẫn giữ nguyên để gán cứng cột khi import)
     ...sampleRows.map(() => ({ hpx: 24 })), // Data rows
     ...(summaryRow ? [{ hpx: 28 }] : []), // Summary row
   ];
@@ -309,11 +329,19 @@ export const createStyledWorksheet = (
     };
   }
 
-  // Phụ đề (Dòng 6 -> A6)
+  // Phụ đề (Dòng 6 -> A6) & Hướng dẫn (Dòng 7 -> A7 nếu có)
   const cellA6 = ws['A6'];
   if (cellA6) {
     cellA6.s = {
       font: { name: 'Times New Roman', sz: 11, italic: true, bold: true, color: { rgb: '475569' } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+    };
+  }
+  const cellA7 = ws['A7'];
+  if (cellA7 && options?.guideText) {
+    cellA7.s = {
+      font: { name: 'Times New Roman', sz: 10, italic: true, bold: false, color: { rgb: '0F5132' } },
+      fill: { fgColor: { rgb: 'ECFDF5' } },
       alignment: { horizontal: 'center', vertical: 'center' },
     };
   }
@@ -353,7 +381,7 @@ export const createStyledWorksheet = (
     const colLetter = XLSX.utils.encode_col(c);
     const colDef = columns[c];
 
-    // Dòng 8: Header chính tiếng Việt
+    // Dòng 8: Header chính tiếng Việt (Vàng kem #FEF08A cho cột bắt buộc nhập, Xanh rêu #14532D cho cột mở, TDU Green #005325 cho cột tự động)
     const cellR8 = ws[`${colLetter}8`];
     if (cellR8) {
       cellR8.s = {
@@ -361,11 +389,13 @@ export const createStyledWorksheet = (
           name: 'Times New Roman',
           sz: 10.5,
           bold: true,
-          color: colDef.isYellow ? { rgb: '000000' } : { rgb: 'FFFFFF' },
+          color: colDef.isYellow ? { rgb: '1E293B' } : { rgb: 'FFFFFF' },
         },
         fill: colDef.isYellow
-          ? { fgColor: { rgb: 'FFFF99' } } // Vàng nhạt cho cột bắt buộc/nhập liệu
-          : { fgColor: { rgb: '005325' } }, // TDU Green cho cột khác
+          ? { fgColor: { rgb: 'FEF08A' } }
+          : colDef.isOptionalInput
+          ? { fgColor: { rgb: '14532D' } }
+          : { fgColor: { rgb: '005325' } },
         alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
         border: headerBorder,
       };
@@ -391,15 +421,31 @@ export const createStyledWorksheet = (
         const isGroupBoundary =
           groupColIdx !== undefined && r < sampleRows.length - 1 && rowUseGrayBand[r] !== rowUseGrayBand[r + 1];
         cellData.s = {
-          font: { name: 'Times New Roman', sz: 10, color: { rgb: '000000' } },
+          font: {
+            name: 'Times New Roman',
+            sz: 10,
+            bold: Boolean(colDef.isYellow && (colDef.key === 'so_luong' || colDef.key === 'so_sinh_vien')),
+            color: { rgb: colDef.editable ? '0F172A' : '334155' },
+          },
           fill: {
             fgColor: {
-              rgb: groupColIdx !== undefined ? (isGray ? 'E9ECEF' : 'FFFFFF') : isGray ? 'F8FAFC' : 'FFFFFF',
+              rgb: colDef.isYellow
+                ? isGray
+                  ? 'FEF9C3'
+                  : 'FFFDF2'
+                : groupColIdx !== undefined
+                ? isGray
+                  ? 'F1F5F9'
+                  : 'FFFFFF'
+                : isGray
+                ? 'F8FAFC'
+                : 'FFFFFF',
             },
           },
           alignment: {
             vertical: 'center',
             horizontal: colDef.align || (c === 0 ? 'center' : 'left'),
+            wrapText: ['don_vi', 'ten_cv', 'ghi_chu', 'dien_giai_1', 'dien_giai_2', 'dien_giai_3'].includes(colDef.key),
           },
           border: isGroupBoundary
             ? {
@@ -474,11 +520,13 @@ export const createStyledWorksheet = (
   const editableColIndices = columns
     .map((col, idx) => (col.editable ? idx : -1))
     .filter((idx) => idx !== -1);
-  if (editableColIndices.length > 0 && sampleRows.length > 0) {
+  if ((editableColIndices.length > 0 && sampleRows.length > 0) || options?.freezeTopRow || options?.freezeLeftCols) {
     worksheetEditableMeta.set(ws, {
       startRow: 10,
-      endRow: 9 + sampleRows.length,
+      endRow: 9 + Math.max(1, sampleRows.length),
       colIndices: editableColIndices,
+      freezeTopRow: options?.freezeTopRow,
+      freezeLeftCols: options?.freezeLeftCols,
     });
   }
 
@@ -562,23 +610,35 @@ export const workbookToXlsxBytes = (
   const rawArrayBuf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer | Uint8Array;
   const rawBytes = rawArrayBuf instanceof Uint8Array ? rawArrayBuf : new Uint8Array(rawArrayBuf);
   const editableRanges: SheetEditableRange[] = [];
+  const freezePanes: SheetFreezePane[] = [];
   wb.SheetNames.forEach((name, idx) => {
     const ws = wb.Sheets[name];
     const meta = ws ? worksheetEditableMeta.get(ws) : undefined;
     if (meta) {
-      editableRanges.push({
-        sheetIndex: idx + 1,
-        startRow: meta.startRow,
-        endRow: meta.endRow,
-        colIndices: meta.colIndices,
-      });
+      if (meta.colIndices.length > 0) {
+        editableRanges.push({
+          sheetIndex: idx + 1,
+          startRow: meta.startRow,
+          endRow: meta.endRow,
+          colIndices: meta.colIndices,
+        });
+      }
+      if (meta.freezeTopRow || meta.freezeLeftCols) {
+        freezePanes.push({
+          sheetIndex: idx + 1,
+          ySplit: meta.freezeTopRow || 0,
+          xSplit: meta.freezeLeftCols || 0,
+        });
+      }
     }
   });
   return injectDataValidationsIntoXlsx(
     rawBytes,
     validations || [],
     conditionalFormats || [],
-    editableRanges
+    editableRanges,
+    freezePanes,
+    workbookDefinedNamesMeta.get(wb) || []
   );
 };
 
@@ -714,7 +774,7 @@ const normalizeShortDegree = (hocHam?: string, hocVi?: string): string => {
   return (hocVi || hocHam || 'ThS').trim();
 };
 
-const resolvePersonnelList = (custom?: TemplatePersonnelItem[]): TemplatePersonnelItem[] => {
+export const resolvePersonnelList = (custom?: TemplatePersonnelItem[]): TemplatePersonnelItem[] => {
   const source =
     custom && custom.length > 0
       ? custom
@@ -758,7 +818,7 @@ const UNIT_DISPLAY_MAP: Record<string, string> = {
   khac: 'Đơn vị khác',
 };
 
-const buildPersonnelLookupSheet = (wb: XLSX.WorkBook, personnel: TemplatePersonnelItem[]) => {
+export const buildPersonnelLookupSheet = (wb: XLSX.WorkBook, personnel: TemplatePersonnelItem[]) => {
   const cols: TemplateColumn[] = [
     { header: 'STT', key: 'stt', width: 6, align: 'center' },
     { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 18, isYellow: true, align: 'center' },
@@ -776,8 +836,9 @@ const buildPersonnelLookupSheet = (wb: XLSX.WorkBook, personnel: TemplatePersonn
   );
   XLSX.utils.book_append_sheet(wb, ws, 'DanhMuc_GiangVien');
   const endRow = 9 + Math.max(1, rows.length);
+  registerWorkbookDefinedName(wb, 'DS_MaGV', `'DanhMuc_GiangVien'!$B$10:$B$${endRow}`);
   return {
-    listFormula: `=DanhMuc_GiangVien!$B$10:$B$${endRow}`,
+    listFormula: '=DS_MaGV',
     vlookupRange: `DanhMuc_GiangVien!$B$10:$E$${endRow}`,
   };
 };
@@ -812,8 +873,10 @@ const buildDutyLookupSheet = (
   const ws = createStyledWorksheet(title, cols, rows, undefined, { hasSignatures: false, unitName });
   XLSX.utils.book_append_sheet(wb, ws, sheetName);
   const endRow = 9 + Math.max(1, rows.length);
+  const defName = `DS_${sheetName}`;
+  registerWorkbookDefinedName(wb, defName, `'${sheetName}'!$B$10:$B$${endRow}`);
   return {
-    listFormula: `=${sheetName}!$B$10:$B$${endRow}`,
+    listFormula: `=${defName}`,
     vlookupRange: `${sheetName}!$B$10:$F$${endRow}`,
   };
 };
@@ -838,25 +901,30 @@ export const buildDepartmentExcelTemplateBytes = (
   const dutyByCode = new Map(allDuties.map((d) => [d.maCV.toUpperCase(), d]));
   const lastInputRowDefault = 9 + TEMPLATE_DATA_ROW_COUNT; // Dòng 109 mặc định
   const personnelSheetRef = `DanhMuc_GiangVien!$B$10:$E$${9 + Math.max(1, personnel.length)}`;
-  const personnelListFormula = `=DanhMuc_GiangVien!$B$10:$B$${9 + Math.max(1, personnel.length)}`;
+  const personnelListFormula = '=DS_MaGV';
   const { scoped: scopedPersonnel, scopeLabel } = filterPersonnelByFaculty(
     personnel,
     liveData?.targetFaculty
   );
 
   const conditionalFormats: SheetConditionalFormat[] = [];
-  const validations: SheetDataValidation[] = [
-    {
-      sheetIndex: 1,
-      sqref: `B10:B${lastInputRowDefault}`,
-      formula1: personnelListFormula,
-      promptTitle: 'Chọn Mã giảng viên',
-      prompt: 'Chọn mã từ danh sách người dùng; Họ tên, Học vị & Đơn vị sẽ tự động điền.',
-    },
-  ];
+  const isPrefilledOtherDutyDept = ['khao_thi', 'co_van_hoc_tap', 'tuyen_sinh', 'cong_tac_khac'].includes(dept);
+  const validations: SheetDataValidation[] = isPrefilledOtherDutyDept
+    ? []
+    : [
+        {
+          sheetIndex: 1,
+          sqref: `B10:B${lastInputRowDefault}`,
+          formula1: personnelListFormula,
+          promptTitle: 'Chọn Mã giảng viên',
+          prompt: 'Chọn mã từ danh sách người dùng; Họ tên, Học vị & Đơn vị sẽ tự động điền.',
+        },
+      ];
   const syncPrimaryEndRow = (rowCount: number) => {
     const endRow = 9 + Math.max(1, rowCount);
-    validations[0].sqref = `B10:B${endRow}`;
+    if (validations.length > 0 && validations[0].sqref.startsWith('B10:')) {
+      validations[0].sqref = `B10:B${endRow}`;
+    }
     return endRow;
   };
   let outputFileName = getDepartmentTemplateFileName(dept, nckhTab);
@@ -883,7 +951,7 @@ export const buildDepartmentExcelTemplateBytes = (
 
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center', editable: true },
+      { header: 'Mã giảng viên', key: 'ma_giang_vien', width: 15, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 26, isYellow: true, align: 'left' },
       { header: 'Mã công việc (*)', key: 'ma_cv', width: 16, isYellow: true, align: 'center', editable: true },
@@ -904,7 +972,7 @@ export const buildDepartmentExcelTemplateBytes = (
     validations.push({
       sheetIndex: 1,
       sqref: `E10:E${dynamicEndRow}`,
-      formula1: `=DanhMuc_MaCV_KhaoThi!$B$10:$B$${9 + Math.max(1, examDuties.length)}`,
+      formula1: '=DS_DanhMuc_MaCV_KhaoThi',
       promptTitle: 'Chọn Mã công việc Khảo thí',
       prompt: 'Chọn mã công việc (RDTL, RDTN, CTHK, CTHK_SDH, CBHK); Tên công tác sẽ tự động điền.',
     });
@@ -1085,7 +1153,7 @@ export const buildDepartmentExcelTemplateBytes = (
     // 3. ĐỒ ÁN & KHÓA LUẬN
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center', editable: true },
+      { header: 'Mã giảng viên', key: 'ma_giang_vien', width: 15, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
       { header: 'Học vị (*)', key: 'hoc_vi', width: 12, isYellow: true, align: 'center' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 26, isYellow: true, align: 'left' },
@@ -1146,7 +1214,7 @@ export const buildDepartmentExcelTemplateBytes = (
       {
         sheetIndex: 1,
         sqref: `F10:F${dynamicEndRow}`,
-        formula1: `=DanhMuc_MaCV_CVHT!$B$10:$B$${9 + Math.max(1, cvhtDuties.length)}`,
+        formula1: '=DS_DanhMuc_MaCV_CVHT',
         promptTitle: 'Chọn Mã công việc CVHT',
         prompt: 'Chọn mã CVHT từ danh mục.',
       },
@@ -1168,7 +1236,7 @@ export const buildDepartmentExcelTemplateBytes = (
 
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center', editable: true },
+      { header: 'Mã giảng viên', key: 'ma_giang_vien', width: 15, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
       { header: 'Học vị (*)', key: 'hoc_vi', width: 12, isYellow: true, align: 'center' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 26, isYellow: true, align: 'left' },
@@ -1238,7 +1306,7 @@ export const buildDepartmentExcelTemplateBytes = (
 
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 16, isYellow: true, align: 'center', editable: true },
+      { header: 'Mã giảng viên', key: 'ma_giang_vien', width: 16, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 30, isYellow: true, align: 'left' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 28, isYellow: true, align: 'left' },
       { header: 'Số ngày công tác (*)', key: 'so_ngay_cong_tac', width: 20, isYellow: true, align: 'center', editable: true },
@@ -1307,7 +1375,7 @@ export const buildDepartmentExcelTemplateBytes = (
       {
         sheetIndex: 1,
         sqref: `F10:F${dynamicEndRow}`,
-        formula1: `=DanhMuc_TraCuu_MaCV!$B$10:$B$${9 + Math.max(1, khoaDuties.length)}`,
+        formula1: '=DS_DanhMuc_TraCuu_MaCV',
         promptTitle: 'Chọn Mã công việc Khoa quản lý',
         prompt: 'Chọn Mã CV Khoa/PTN hoặc CVHT; Tên nhiệm vụ, Định mức & Số tiết QC tự động tính.',
       },
@@ -1418,7 +1486,7 @@ export const buildDepartmentExcelTemplateBytes = (
 
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center', editable: true },
+      { header: 'Mã giảng viên', key: 'ma_giang_vien', width: 15, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
       { header: 'Học vị (*)', key: 'hoc_vi', width: 12, isYellow: true, align: 'center' },
       { header: 'Khoa / Bộ môn (*)', key: 'khoa_bo_mon', width: 26, isYellow: true, align: 'left' },
@@ -1503,7 +1571,7 @@ export const buildDepartmentExcelTemplateBytes = (
     // 7. DEFAULT: PHÒNG ĐÀO TẠO - THANH TOÁN GIỜ GIẢNG
     const columns: TemplateColumn[] = [
       { header: 'STT', key: 'stt', width: 6, align: 'center' },
-      { header: 'Mã giảng viên (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center', editable: true },
+      { header: 'Mã giảng viên', key: 'ma_giang_vien', width: 15, align: 'center' },
       { header: 'Họ tên giảng viên (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
       { header: 'Môn giảng dạy (*)', key: 'mon_giang_day', width: 40, isYellow: true, align: 'left', editable: true },
       { header: 'Lớp học phần (*)', key: 'ma_lop_hoc_phan', width: 18, isYellow: true, align: 'center', editable: true },
@@ -1632,44 +1700,45 @@ export const buildJobDutyTemplateModel = (
         : 'KHOA CHUYÊN MÔN / QUẢN LÝ ĐÀO TẠO';
   const sheetName = isAdmission ? 'Mau_Tuyen_Sinh' : `Mau_${code}`.slice(0, 31);
   const title = `MẪU IMPORT ${duty.tenCV.toUpperCase()} (${code}) — ${periodLabel.toUpperCase()}`;
-  let subTitle = `${periodLabel} | ${scopeLabel}: ${scopedPersonnel.length} GV điền sẵn — Nhập Số lượng (người import nhập); Định mức: ${duty.heSoQuyDoi} giờ / ${duty.dieuKien}`;
+  let subTitle = `${periodLabel} | ${scopeLabel}: ${scopedPersonnel.length} GV điền sẵn — Nhập Số lượng (người import nhập)`;
 
   const baseColumns: TemplateColumn[] = [
     { header: 'STT', key: 'stt', width: 6, align: 'center' },
-    { header: 'Id kỳ', key: 'id_ky', width: 9, align: 'center' },
-    { header: 'Mã GV (*)', key: 'ma_giang_vien', width: 15, isYellow: true, align: 'center', editable: true },
-    { header: 'Tên GV (*)', key: 'ho_va_ten', width: 28, isYellow: true, align: 'left' },
+    { header: 'Id kỳ', key: 'id_ky', width: 8, align: 'center' },
+    { header: 'Mã GV', key: 'ma_giang_vien', width: 15, align: 'center' },
+    { header: 'Họ và tên giảng viên', key: 'ho_va_ten', width: 28, align: 'left' },
     { header: 'Học kỳ', key: 'hoc_ky', width: 12, align: 'center' },
-    { header: 'Năm học', key: 'nam_hoc', width: 15, align: 'center' },
-    { header: 'Đơn vị', key: 'don_vi', width: 26, align: 'left' },
-    { header: 'Mã CV (*)', key: 'ma_cv', width: 14, isYellow: true, align: 'center' },
-    { header: 'Tên CV (*)', key: 'ten_cv', width: 38, isYellow: true, align: 'left' },
+    { header: 'Năm học', key: 'nam_hoc', width: 14, align: 'center' },
+    { header: 'Đơn vị công tác', key: 'don_vi', width: 30, align: 'left' },
+    { header: 'Mã CV', key: 'ma_cv', width: 12, align: 'center' },
+    { header: 'Tên công việc quy đổi', key: 'ten_cv', width: 42, align: 'left' },
   ];
 
   let extraColumns: TemplateColumn[] = [];
   if (isCvht) {
-    subTitle = `${periodLabel} | ${scopeLabel}: ${scopedPersonnel.length} GV (3 dòng/GV, tối đa 3 lớp) — Nhập Tên lớp, Xếp loại (A/B), Sĩ số lớp và Số học kỳ cố vấn (1-3)`;
+    subTitle = `${periodLabel} · ${scopeLabel}: ${scopedPersonnel.length} GV (tối đa 3 lớp/GV)`;
     extraColumns = [
       { header: 'Tên lớp (*)', key: 'lop_phu_trach_cvht', width: 20, isYellow: true, align: 'center', editable: true },
-      { header: 'Xếp loại Cố vấn (*)', key: 'xep_loai', width: 20, isYellow: true, align: 'center', editable: true },
+      { header: 'Xếp loại (*)', key: 'xep_loai', width: 16, isYellow: true, align: 'center', editable: true },
       { header: 'Sĩ số lớp (*)', key: 'so_sinh_vien', width: 15, isYellow: true, align: 'center', editable: true },
-      { header: 'Số học kỳ cố vấn (*)', key: 'so_hk', width: 22, isYellow: true, align: 'center', editable: true },
+      { header: 'Số học kỳ (*)', key: 'so_hk', width: 16, isYellow: true, align: 'center', editable: true },
       ...EXPLANATION_COLUMNS,
-      { header: 'Ghi chú', key: 'ghi_chu', width: 28, align: 'left', editable: true },
+      { header: 'Ghi chú', key: 'ghi_chu', width: 28, isOptionalInput: true, align: 'left', editable: true },
     ];
   } else if (isCredit) {
-    subTitle = `${periodLabel} | ${scopeLabel}: ${scopedPersonnel.length} GV điền sẵn — Nhập Số lượng và Số TC (>= 0); Định mức: ${duty.heSoQuyDoi} giờ / ${duty.dieuKien}`;
+    subTitle = `${periodLabel} · ${scopeLabel}: ${scopedPersonnel.length} GV`;
     extraColumns = [
-      { header: 'Số lượng (*)', key: 'so_luong', width: 16, isYellow: true, align: 'center', editable: true },
-      { header: 'Số TC (*)', key: 'so_tin_chi', width: 14, isYellow: true, align: 'center', editable: true },
+      { header: 'Số lượng (*)', key: 'so_luong', width: 15, isYellow: true, align: 'center', editable: true },
+      { header: 'Số TC (*)', key: 'so_tin_chi', width: 13, isYellow: true, align: 'center', editable: true },
       ...EXPLANATION_COLUMNS,
-      { header: 'Ghi chú', key: 'ghi_chu', width: 28, align: 'left', editable: true },
+      { header: 'Ghi chú', key: 'ghi_chu', width: 28, isOptionalInput: true, align: 'left', editable: true },
     ];
   } else {
+    subTitle = `${periodLabel} · ${scopeLabel}: ${scopedPersonnel.length} GV`;
     extraColumns = [
-      { header: 'Số lượng (*)', key: 'so_luong', width: 16, isYellow: true, align: 'center', editable: true },
+      { header: 'Số lượng (*)', key: 'so_luong', width: 15, isYellow: true, align: 'center', editable: true },
       ...EXPLANATION_COLUMNS,
-      { header: 'Ghi chú', key: 'ghi_chu', width: 28, align: 'left', editable: true },
+      { header: 'Ghi chú', key: 'ghi_chu', width: 28, isOptionalInput: true, align: 'left', editable: true },
     ];
   }
 
@@ -1720,7 +1789,7 @@ export const buildJobDutyTemplateModel = (
     const rowPersonnel = isCvht
       ? scopedPersonnel.flatMap((staff) => [staff, staff, staff])
       : scopedPersonnel;
-    const totalRows = Math.max(TEMPLATE_DATA_ROW_COUNT, rowPersonnel.length + EXTRA_DROPDOWN_BUFFER_ROWS);
+    const totalRows = rowPersonnel.length > 0 ? rowPersonnel.length : TEMPLATE_DATA_ROW_COUNT;
     const dynamicEndRow = 9 + Math.max(1, totalRows);
     const personnelSheetRef = `DanhMuc_GiangVien!$B$10:$E$${9 + Math.max(1, personnel.length)}`;
     const dutyCatalogRef = `DanhMuc_MaCV_ApDung!$B$10:$F$10`;
@@ -1740,15 +1809,7 @@ export const buildJobDutyTemplateModel = (
     const makeDutyNameCell = (rowNum: number, cachedDutyName?: string) =>
       buildFormulaCell(`IFERROR(VLOOKUP(H${rowNum},${dutyCatalogRef},2,FALSE),"")`, cachedDutyName);
 
-    const validations: SheetDataValidation[] = [
-      {
-        sheetIndex: 1,
-        sqref: `C10:C${dynamicEndRow}`,
-        formula1: `=DanhMuc_GiangVien!$B$10:$B$${9 + Math.max(1, personnel.length)}`,
-        promptTitle: 'Chọn Mã GV',
-        prompt: 'Chọn mã từ danh sách nhân sự; Tên GV, Đơn vị, Id kỳ, Học kỳ & Năm học tự điền.',
-      },
-    ];
+    const validations: SheetDataValidation[] = [];
 
     if (isCvht) {
       validations.push(
@@ -1846,8 +1907,13 @@ export const buildJobDutyTemplateModel = (
 
     const ws = createStyledWorksheet(title, columns, rows, undefined, {
       subTitle,
+      guideText:
+        'Hướng dẫn: Cột Mã GV cố định theo danh sách giảng viên. Chỉ nhập số liệu vào các cột nền VÀNG; cột XANH RÊU là Diễn giải & Ghi chú (dòng Số lượng = 0 tự bỏ qua khi Import).',
       unitName,
+      hasSignatures: false,
       groupByColIndex: 2,
+      freezeTopRow: 9,
+      freezeLeftCols: 4,
     });
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
     buildDutyLookupSheet(wb, [duty], 'DanhMuc_MaCV_ApDung', `ĐỊNH MỨC CÔNG VIỆC ${code}`, unitName);

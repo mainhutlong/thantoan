@@ -11,9 +11,12 @@ import {
   FileWarning,
   Check,
   ShieldCheck,
+  GitCompare,
+  Lock,
+  History,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { TeachingRecord, AppMode, PaymentRuleConfig, DepartmentUnit } from '../types';
+import { TeachingRecord, AppMode, PaymentRuleConfig, DepartmentUnit, PeriodStatus } from '../types';
 import { useConfirmDelete } from '../context/ConfirmDialogContext';
 import { downloadDepartmentExcelTemplateLive, downloadJobDutyExcelTemplateLive, saveWorkbookToFile, stripAcademicTitle } from '../utils/excelTemplateGenerator';
 import {
@@ -57,6 +60,291 @@ const OTHER_DUTY_DEPTS: DepartmentUnit[] = [
   'do_an',
 ];
 
+const KNOWN_TEMPLATE_VARIABLE_KEYS = new Set([
+  'stt',
+  'id_ky',
+  'dot_id',
+  'ma_giang_vien',
+  'ma_gv',
+  'ma_nhan_su',
+  'ho_va_ten',
+  'ho_ten',
+  'ten_gv',
+  'hoc_vi',
+  'hoc_ky',
+  'nam_hoc',
+  'don_vi',
+  'khoa_bo_mon',
+  'ma_cv',
+  'ten_cv',
+  'ten_nhiem_vu',
+  'so_luong',
+  'so_tin_chi',
+  'lop_phu_trach_cvht',
+  'lop_cvht',
+  'xep_loai',
+  'so_sinh_vien',
+  'so_hk',
+  'dia_ban',
+  'so_ngay_cong_tac',
+  'dien_giai_1',
+  'dien_giai_2',
+  'dien_giai_3',
+  'ghi_chu',
+  'so_gio_quy_doi',
+  'dot_thanh_toan',
+]);
+
+const normalizeFieldKey = (val: any): string =>
+  String(val ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+const normalizeHeaderStr = (val: any): string =>
+  String(val ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+
+/** Kiểm tra xem 1 hàng có phải là "hàng biến kỹ thuật" (VD: stt | ma_giang_vien | ho_va_ten | so_luong...) hay không */
+const isSystemKeyRow = (row: any): boolean => {
+  if (!Array.isArray(row)) return false;
+  let knownHits = 0;
+  let snakeHits = 0;
+  for (const cell of row) {
+    const k = normalizeFieldKey(cell);
+    if (!k) continue;
+    if (KNOWN_TEMPLATE_VARIABLE_KEYS.has(k)) {
+      knownHits++;
+      if (k.includes('_')) snakeHits++;
+    }
+  }
+  return knownHits >= 3 && snakeHits >= 2;
+};
+
+/** Tìm vị trí cột: ưu tiên khớp CHÍNH XÁC biến ở hàng biến kỹ thuật trước, sau đó mới fallback theo tiêu đề tiếng Việt */
+const bindExcelColumn = (
+  headers: any[],
+  fieldKeys: any[] | undefined,
+  exactKeys: string[],
+  headerKeywords: string[],
+  fallback = -1,
+  exactHeaderOnly = false
+): number => {
+  if (Array.isArray(fieldKeys) && fieldKeys.length > 0 && exactKeys.length > 0) {
+    const normKeys = fieldKeys.map((k) => normalizeFieldKey(k));
+    for (const ek of exactKeys) {
+      const target = normalizeFieldKey(ek);
+      const foundKeyIdx = normKeys.findIndex((k) => k === target);
+      if (foundKeyIdx !== -1) return foundKeyIdx;
+    }
+  }
+  const normHeaders = (headers || []).map((h) => normalizeHeaderStr(h));
+  for (const kw of headerKeywords) {
+    const foundIdx = normHeaders.findIndex((h) => (exactHeaderOnly ? h === kw : h === kw || h.includes(kw)));
+    if (foundIdx !== -1) return foundIdx;
+  }
+  return fallback;
+};
+
+const resolveImportColumns = (
+  headers: any[],
+  fieldKeys: any[] | undefined,
+  mappedDepartmentUnit: DepartmentUnit
+) => {
+  const bind = (
+    exactKeys: string[],
+    headerKeywords: string[],
+    fallback = -1,
+    exactHeaderOnly = false
+  ) => bindExcelColumn(headers, fieldKeys, exactKeys, headerKeywords, fallback, exactHeaderOnly);
+
+  const colMaGV = bind(
+    ['ma_giang_vien', 'ma_gv', 'ma_nhan_su', 'ma_can_bo'],
+    ['magv', 'manhansu', 'magiangvien', 'ma', 'manhanvien', 'macanbo'],
+    1
+  );
+  const colHoTen = bind(
+    ['ho_va_ten', 'ho_ten', 'ten_gv', 'ten_giang_vien'],
+    ['hoten', 'hovaten', 'tengv', 'giangvien', 'tengiangvien', 'hotengiangvien'],
+    2
+  );
+  const colHocVi = bind(
+    ['hoc_vi', 'hoc_ham', 'chuc_danh'],
+    ['hocvi', 'hocham', 'chucdanh', 'hochocvi', 'hochamhocvi'],
+    mappedDepartmentUnit === 'nckh' ? 3 : mappedDepartmentUnit === 'dao_tao' ? 12 : -1
+  );
+  const colKhoa = bind(
+    ['don_vi', 'khoa_bo_mon', 'khoa', 'bo_mon', 'phong_ban'],
+    ['donvi', 'khoabomon', 'khoa', 'bomon', 'phongban'],
+    mappedDepartmentUnit === 'nckh' ? 4 : mappedDepartmentUnit === 'dao_tao' ? 13 : -1
+  );
+  const colHocPhan = bind(
+    [
+      'ten_cv',
+      'ten_nhiem_vu',
+      'ten_cong_viec',
+      'noi_dung',
+      'noi_dung_cong_tac',
+      'ten_bai_bao',
+      'ten_bai_seminar',
+      'ten_de_tai',
+      'ten_hoc_phan',
+    ],
+    [
+      'tenbaibaokhoahoc',
+      'tenbaibao',
+      'tenbaibaocaoseminar',
+      'tenbaiseminar',
+      'tendetainckh',
+      'tendetai',
+      'tenbai',
+      'baibao',
+      'seminar',
+      'detai',
+      'tencongtrinh',
+      'mongiangday',
+      'tenhocphan',
+      'hocphan',
+      'tenmon',
+      'monhoc',
+      'nhiemvu',
+      'tencongviec',
+      'tencv',
+      'luanvan',
+      'noidungnckh',
+      'noidung',
+    ],
+    mappedDepartmentUnit === 'nckh' ? 5 : mappedDepartmentUnit === 'dao_tao' ? 3 : -1
+  );
+  const colNoiDung = bind(
+    ['ten_cv', 'ten_nhiem_vu', 'ten_cong_viec', 'noi_dung', 'noi_dung_cong_tac'],
+    ['nhiemvu', 'tencongviec', 'tencv', 'noidung', 'congviec'],
+    -1
+  );
+  const colMaLop = bind(
+    ['ma_lop', 'ma_lop_hp', 'ma_de_tai', 'lop_phu_trach_cvht', 'lop'],
+    ['lop', 'malophocphan', 'malop', 'lophp', 'madetai', 'soissn', 'mabaibao', 'maseminar'],
+    -1
+  );
+  const colTheLoaiNCKH = bind(
+    ['the_loai_nckh', 'the_loai'],
+    ['theloainckh', 'theloai', 'loaihinhnckh', 'loaihoatdong', 'loai'],
+    -1
+  );
+  const colGioQCNCKH = bind(
+    ['so_gio_quy_doi', 'gio_quy_chuan', 'so_tiet_qc'],
+    ['sogioquydoi', 'gioquydoi', 'sotietquydoi', 'tietquydoi', 'sogioqcnckh', 'soqc', 'sotietqcquydoi', 'sogio', 'sotiet'],
+    mappedDepartmentUnit === 'nckh' ? 6 : -1
+  );
+  const colDienGiai1 = bind(['dien_giai_1'], ['diengiai1', 'diengia1'], -1);
+  const colDienGiai2 = bind(['dien_giai_2'], ['diengiai2', 'diengia2'], -1);
+  const colDienGiai3 = bind(['dien_giai_3'], ['diengiai3', 'diengia3'], -1);
+  const colGhiChu = bind(
+    ['ghi_chu', 'ghi_chu_ap_dung'],
+    ['ghichu', 'ghichuvaitro', 'vaitro', 'note', 'chuthich'],
+    mappedDepartmentUnit === 'nckh' ? 10 : -1
+  );
+  const colMucDoHoanThanh = bind(['muc_do_hoan_thanh'], ['mucdohoanthanh', 'hoanthanh', 'mucdo'], -1);
+  const colMaCV = bind(['ma_cv', 'ma_cong_viec', 'ma_nhiem_vu'], ['macv', 'macongviec', 'manhiemvu', 'macongtac'], -1);
+  const colSoLuong = bind(
+    ['so_luong', 'so_luot', 'so_bai', 'so_de'],
+    ['soluong', 'soluongsv', 'sosinhvienlop', 'sosinhvien', 'sisosinhvien', 'sisolop', 'siso', 'sosv', 'songay', 'soluot', 'sobai', 'sode', 'sl'],
+    -1
+  );
+  const colSinhVien = bind(
+    ['so_sinh_vien', 'si_so', 'so_sv'],
+    ['sosinhvienlop', 'sosinhvien', 'sosv', 'sisosinhvien', 'sisolop', 'siso', 'tongsv', 'tongsinhvien'],
+    mappedDepartmentUnit === 'dao_tao' ? 5 : -1
+  );
+  const colSiSoCVHT = colSinhVien !== -1 ? colSinhVien : colSoLuong;
+  const colDieuKien = bind(['dieu_kien', 'don_vi_tinh', 'dinh_muc'], ['dieukien', 'donvitinh', 'dinhmuc', 'dvt'], -1);
+  const colCanCu = bind(['can_cu', 'quyet_dinh'], ['cancu', 'thoigian', 'quyetdinh', 'soqd', 'thoigianphancong'], -1);
+  const colNhom = bind(['so_nhom'], ['sonhom', 'nhom'], mappedDepartmentUnit === 'dao_tao' ? 6 : -1);
+  const colGioMH = bind(['so_gio_mh'], ['sogiomonhoc', 'giomonhoc', 'giomh'], mappedDepartmentUnit === 'dao_tao' ? 7 : -1);
+  const colThucGiang = bind(
+    ['thuc_giang', 'so_gio_thuc_giang', 'so_gio_quy_doi', 'gio_quy_chuan', 'so_tiet_qc'],
+    ['sogiothucgiang', 'thucgiang', 'giothucgiang', 'sogioquydoi', 'gioquydoi', 'tietquydoi', 'sogio', 'sotietqcquydoi', 'sotietqctutinh', 'sotietdinhmucqc', 'sotietqc', 'gioqc'],
+    mappedDepartmentUnit === 'dao_tao' ? 8 : -1
+  );
+  const colHsLop = bind(['hs_lop'], ['hesolopnhom', 'hesolop', 'hesonhom', 'hslop'], mappedDepartmentUnit === 'dao_tao' ? 9 : -1);
+  const colHsTC = bind(['hs_tc'], ['hesotinchi', 'hesotc', 'hstc'], mappedDepartmentUnit === 'dao_tao' ? 10 : -1);
+  const colPhanLoai = bind(['phan_loai'], ['phanloaigiangday', 'phanloai', 'loaihinh', 'hinhthuc'], mappedDepartmentUnit === 'dao_tao' ? 11 : -1);
+  const colSTK = bind(['so_tk', 'stk'], ['sotaikhoan', 'sotk', 'stk', 'taikhoan'], mappedDepartmentUnit === 'dao_tao' ? 14 : -1);
+  const colNganHang = bind(['ngan_hang'], ['nganhang'], mappedDepartmentUnit === 'dao_tao' ? 15 : -1);
+  const colDot = bind(['dot_thanh_toan'], ['dotthanhtoan', 'dot'], mappedDepartmentUnit === 'dao_tao' ? 16 : -1);
+  const colIdKy = bind(['id_ky', 'dot_id'], ['idky', 'dotid', 'idkythanhtoan'], -1);
+  const colHocKy = bind(['hoc_ky'], ['hocky', 'hk'], -1, true);
+  const colNamHoc = bind(['nam_hoc'], ['namhoc'], -1);
+  const colNgaySinh = bind(['ngay_sinh'], ['ngaysinh', 'sinh'], -1);
+  const colCCCD = bind(['so_cccd', 'cccd'], ['socccd', 'cccd', 'cmnd', 'cancuoc'], -1);
+  const colLT = bind(['tiet_lt', 'so_tiet_lt'], ['tietlythuyet', 'tietlt', 'lythuyet', 'lt'], -1);
+  const colTH = bind(['tiet_th', 'so_tiet_th'], ['tietthuchanh', 'tietth', 'thuchanh', 'th'], -1);
+  const colTinChi = bind(['so_tin_chi', 'tin_chi', 'so_tc'], ['sotinchi', 'tinchi', 'sotc', 'tc'], -1);
+  const colXepLoai = bind(['xep_loai', 'xep_loai_cvht'], ['xeploaicovan', 'xeploai', 'loaicv', 'loaicvht', 'danhgia', 'ketqua'], -1);
+  const colSoHK = bind(['so_hk', 'so_hoc_ky', 'so_hoc_ky_cvht'], ['sohockycovan', 'sohocky', 'sohk', 'thoigiancovan'], -1);
+  const colLopCVHT = bind(
+    ['lop_phu_trach_cvht', 'lop_cvht', 'lop_co_van'],
+    ['lopphutrachcvht', 'lopphutrach', 'lopcvht', 'lopcovan', 'lopsinhvien', 'tenlop', 'malop', 'lophoc', 'dslop', 'lop'],
+    -1
+  );
+  const colSoNgay = bind(['so_ngay_cong_tac', 'so_ngay'], ['songaycongtac', 'songay'], -1);
+  const colDiaBan = bind(['dia_ban', 'dia_ban_tuyen_sinh'], ['diaban', 'truongthpt'], -1);
+
+  return {
+    colMaGV,
+    colHoTen,
+    colHocVi,
+    colKhoa,
+    colHocPhan,
+    colNoiDung,
+    colMaLop,
+    colTheLoaiNCKH,
+    colGioQCNCKH,
+    colDienGiai1,
+    colDienGiai2,
+    colDienGiai3,
+    colGhiChu,
+    colMucDoHoanThanh,
+    colMaCV,
+    colSoLuong,
+    colSinhVien,
+    colSiSoCVHT,
+    colDieuKien,
+    colCanCu,
+    colNhom,
+    colGioMH,
+    colThucGiang,
+    colHsLop,
+    colHsTC,
+    colPhanLoai,
+    colSTK,
+    colNganHang,
+    colDot,
+    colIdKy,
+    colHocKy,
+    colNamHoc,
+    colNgaySinh,
+    colCCCD,
+    colLT,
+    colTH,
+    colTinChi,
+    colXepLoai,
+    colSoHK,
+    colLopCVHT,
+    colSoNgay,
+    colDiaBan,
+    pinnedKeyCount: Array.isArray(fieldKeys)
+      ? fieldKeys.filter((k) => KNOWN_TEMPLATE_VARIABLE_KEYS.has(normalizeFieldKey(k))).length
+      : 0,
+  };
+};
+
 interface ExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -64,7 +352,8 @@ interface ExcelImportModalProps {
     records: TeachingRecord[],
     isAppend: boolean,
     fileName?: string,
-    appendStrategy?: 'skip_existing' | 'upsert_existing' | 'insert_all'
+    appendStrategy?: 'skip_existing' | 'upsert_existing' | 'insert_all',
+    replaceScope?: 'matched' | 'unit'
   ) => void | Promise<{ success: boolean; inserted?: number; message?: string } | void>;
   isAppendMode: boolean;
   appMode: AppMode;
@@ -77,6 +366,7 @@ interface ExcelImportModalProps {
   nckhTab?: 'all' | 'bai_bao' | 'seminar' | 'de_tai';
   targetFaculty?: string;
   targetJobDuty?: JobDutyItem | null;
+  periodStatus?: PeriodStatus;
 }
 
 export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
@@ -93,6 +383,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   nckhTab = 'all',
   targetFaculty = 'all',
   targetJobDuty = null,
+  periodStatus = 'draft',
 }) => {
   const { confirmDelete } = useConfirmDelete();
   // 1. Quản lý Đơn vị đang stick chọn theo 4 Khối
@@ -103,6 +394,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   const [file, setFile] = useState<File | null>(null);
   const [rawWorkbookData, setRawWorkbookData] = useState<{
     headers: string[];
+    fieldKeys?: string[];
     headerRowIdx: number;
     rows: any[][];
   } | null>(null);
@@ -118,9 +410,13 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
   const [fileError, setFileError] = useState<string | null>(null);
   const [localAppendMode, setLocalAppendMode] = useState<boolean>(isAppendMode);
+  const [replaceModeScope, setReplaceModeScope] = useState<'matched' | 'unit'>('matched');
   const [appendDuplicateStrategy, setAppendDuplicateStrategy] = useState<
     'skip_existing' | 'upsert_existing' | 'insert_all'
   >('skip_existing');
+  const [showOverlapPreviewModal, setShowOverlapPreviewModal] = useState<boolean>(false);
+  const [overlapPreviewOnlyChanged, setOverlapPreviewOnlyChanged] = useState<boolean>(false);
+  const [recentSameFileWarning, setRecentSameFileWarning] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [downloadSuccess, setDownloadSuccess] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
@@ -180,6 +476,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   // Đồng bộ props append mode
   useEffect(() => {
     setLocalAppendMode(isAppendMode);
+    setReplaceModeScope('matched');
     setAppendDuplicateStrategy('skip_existing');
   }, [isAppendMode, isOpen]);
 
@@ -212,6 +509,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       setIsConfirmOpen(false);
       setIsImporting(false);
       setImportResult(null);
+      setShowOverlapPreviewModal(false);
+      setOverlapPreviewOnlyChanged(false);
+      setRecentSameFileWarning(null);
     }
   }, [isOpen]);
 
@@ -290,47 +590,30 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
    * Tự động duyệt qua dữ liệu dòng và kiểm tra tính hợp lệ của mã nhân sự so với đơn vị được stick chọn.
    */
   const validateRowsAgainstUnit = useCallback(
-    (rows: any[][], headers: string[], headerRowIdx: number, unitId: string) => {
-      const normHeaders = headers.map((h) => normalizeStr(h));
-
-      const getCol = (keywords: string[], fallback: number): number => {
-        for (const kw of keywords) {
-          const foundIdx = normHeaders.findIndex((h) => h === kw || h.includes(kw));
-          if (foundIdx !== -1) return foundIdx;
-        }
-        return fallback;
-      };
-
-      const colMaGV = getCol(['magv', 'manhansu', 'magiangvien', 'ma', 'manhanvien'], 1);
-      const colHoTen = getCol(['hoten', 'hovaten', 'tengv', 'giangvien', 'tengiangvien'], 2);
-      const colMaLop = getCol(['lop', 'malophocphan', 'malop', 'lophp', 'madetai', 'soissn', 'mabaibao', 'maseminar'], -1);
-      const colThucGiang = getCol(
-        ['sogiothucgiang', 'thucgiang', 'giothucgiang', 'sogioquydoi', 'gioquydoi', 'tietquydoi', 'sogio', 'sotietqcquydoi', 'sotietqctutinh', 'sotietdinhmucqc', 'sotietqc', 'gioqc'],
-        mappedDepartmentUnit === 'nckh' ? 6 : mappedDepartmentUnit === 'dao_tao' ? 8 : -1
-      );
-      const colLT = getCol(['tietlythuyet', 'tietlt', 'lythuyet', 'lt'], -1);
-      const colTH = getCol(['tietthuchanh', 'tietth', 'thuchanh', 'th'], -1);
-      const colMaCV = getCol(['macv', 'macongviec', 'manhiemvu', 'macongtac'], -1);
-      const colSoLuong = getCol(
-        ['soluong', 'soluongsv', 'sosinhvienlop', 'sosinhvien', 'sisosinhvien', 'sisolop', 'siso', 'sosv', 'songay', 'soluot', 'sobai', 'sode', 'sl'],
-        -1
-      );
-      const colSiSoCVHT = getCol(
-        ['sosinhvienlop', 'sosinhvien', 'sisosinhvien', 'sisolop', 'siso', 'sosv', 'tongsv', 'tongsinhvien'],
-        colSoLuong
-      );
-      const colTinChi = getCol(['sotinchi', 'tinchi', 'sotc', 'tc'], -1);
-      const colXepLoai = getCol(['xeploaicovan', 'xeploai', 'loaicv', 'loaicvht', 'danhgia', 'ketqua'], -1);
-      const colSoHK = getCol(['sohockycovan', 'sohocky', 'sohk', 'thoigiancovan'], -1);
-      const colLopCVHT = getCol(
-        ['lopphutrachcvht', 'lopphutrach', 'lopcvht', 'lopcovan', 'lopsinhvien', 'tenlop', 'malop', 'lophoc', 'dslop', 'lop'],
-        -1
-      );
-      const colSoNgay = getCol(['songaycongtac', 'songay'], -1);
-      const colKhoa = getCol(
-        ['donvi', 'khoabomon', 'khoa', 'bomon', 'phongban'],
-        mappedDepartmentUnit === 'nckh' ? 4 : mappedDepartmentUnit === 'dao_tao' ? 13 : -1
-      );
+    (rows: any[][], headers: string[], headerRowIdx: number, unitId: string, fieldKeys?: string[]) => {
+      const {
+        colMaGV,
+        colHoTen,
+        colMaLop,
+        colThucGiang,
+        colLT,
+        colTH,
+        colMaCV,
+        colSoLuong,
+        colSiSoCVHT,
+        colTinChi,
+        colXepLoai,
+        colSoHK,
+        colLopCVHT,
+        colSoNgay,
+        colKhoa,
+        colNoiDung,
+        colDiaBan,
+        colDienGiai1,
+        colDienGiai2,
+        colDienGiai3,
+        colGhiChu,
+      } = resolveImportColumns(headers, fieldKeys, mappedDepartmentUnit);
 
       const unitErrors: PersonnelRowValidationResult[] = [];
       const otherErrors: OtherDutyRowError[] = [];
@@ -548,21 +831,24 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           }
 
           const isValidRow = reasons.length === 0;
+          let isInternalDup = false;
           if (isValidRow && rawMaGV && effectiveMaCV) {
             const rawLopKey =
               effectiveMaCV === 'CVHT' && colLopCVHT !== -1
                 ? String(row[colLopCVHT] ?? '').trim().toUpperCase()
                 : '';
-            const dupKey = `${rawMaGV.toUpperCase()}|${effectiveMaCV}|${rawLopKey}`;
+            const resolvedDonViKey = normalizeStr(rawKhoa || matchedStaff?.donVi || currentDeptMeta.name || '');
+            const dupKey = `${rawMaGV.toUpperCase()}|${effectiveMaCV}|${resolvedDonViKey}|${rawLopKey}`;
             const firstRow = seenOtherDutyKeys.get(dupKey);
             if (firstRow !== undefined) {
+              isInternalDup = true;
               otherWarnings.push({
                 rowNumber: rowNum,
                 maGV: rawMaGV,
                 hoTen: resolvedHoTen || '—',
                 maCV: effectiveMaCV,
-                reason: `Dòng trùng lặp với dòng ${firstRow} (${rawMaGV} · ${effectiveMaCV}${rawLopKey ? ` · ${rawLopKey}` : ''})`,
-                note: 'Kiểm tra lại xem có nhập trùng giảng viên/lớp trong cùng file hay không.',
+                reason: `Dòng trùng lặp với dòng ${firstRow} trong cùng file (${rawMaGV} · ${effectiveMaCV}${rawLopKey ? ` · ${rawLopKey}` : ''})`,
+                note: 'Hệ thống sẽ giữ dòng đầu tiên và bỏ qua dòng trùng nội bộ phía sau (trừ khi chọn chèn đợt tách biệt).',
               });
             } else {
               seenOtherDutyKeys.set(dupKey, rowNum);
@@ -589,20 +875,47 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               : mappedDepartmentUnit === 'tuyen_sinh' && colSoNgay !== -1
               ? Number(row[colSoNgay] ?? 0) || 0
               : rawSL;
+          const rawNoiDungMeta = colNoiDung !== -1 ? String(row[colNoiDung] ?? '').trim() : '';
+          const rawDiaBanMeta = colDiaBan !== -1 ? String(row[colDiaBan] ?? '').trim() : '';
+          const rawDG1 = colDienGiai1 !== -1 ? String(row[colDienGiai1] ?? '').trim() : '';
+          const rawDG2 = colDienGiai2 !== -1 ? String(row[colDienGiai2] ?? '').trim() : '';
+          const rawDG3 = colDienGiai3 !== -1 ? String(row[colDienGiai3] ?? '').trim() : '';
+          const rawNote = colGhiChu !== -1 ? String(row[colGhiChu] ?? '').trim() : '';
+          const resolvedDonViMeta = rawKhoa || matchedStaff?.donVi || currentDeptMeta.name || '';
+          const metaGioQC =
+            effectiveMaCV === 'CVHT'
+              ? calculateAdvisorHours(rawXL || '', metaQty, rawHK || 1).tongGio || thucGiang || 0
+              : (dutyItem && metaQty > 0
+                  ? calculateDutyHours(effectiveMaCV, metaQty, sharedJobDuties, isCourseProjectDuty ? (rawTCInput || 1) : 1)
+                  : 0) ||
+                thucGiang ||
+                0;
 
           return {
             idx,
             rowNum,
             values: row,
             headers,
-            isDuplicate: false,
+            fieldKeys,
+            isDuplicate: isInternalDup,
             otherDutyMeta: {
               maGV: rawMaGV,
               hoTen: resolvedHoTen || rawHoTen || '—',
+              donVi: resolvedDonViMeta,
               maCV: effectiveMaCV,
+              noiDung: rawNoiDungMeta,
+              diaBanTS: rawDiaBanMeta,
               lopCVHT: rawLopMeta,
+              xepLoaiCVHT: effectiveMaCV === 'CVHT' ? rawXL : '',
+              soHocKyCVHT: effectiveMaCV === 'CVHT' ? rawHK || 1 : 1,
               soLuong: metaQty,
               soTinChi: rawTCInput || 0,
+              dienGiai1: rawDG1,
+              dienGiai2: rawDG2,
+              dienGiai3: rawDG3,
+              ghiChu: rawNote || (dutyItem?.ghiChu || ''),
+              gioQC: Number(Number(metaGioQC || 0).toFixed(2)),
+              isInternalDup,
             },
             unitValidation: {
               isValid: isValidRow,
@@ -690,6 +1003,28 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     setOtherDutyErrors([]);
     setOtherDutyWarnings([]);
     setSkippedEmptyTemplateCount(0);
+    setRecentSameFileWarning(null);
+    setShowOverlapPreviewModal(false);
+
+    if (isOtherDutyMode) {
+      try {
+        const rawHist = localStorage.getItem('tdu_recent_other_imports_v1');
+        if (rawHist) {
+          const items = JSON.parse(rawHist) as Array<{ key: string; timestamp: number; count: number }>;
+          const fp = `${currentPeriodName}|${targetJobDuty?.maCV || mappedDepartmentUnit}|${selectedFile.name}|${selectedFile.size}`;
+          const recent = items.find((i) => i.key === fp && Date.now() - i.timestamp < 30 * 60 * 1000);
+          if (recent) {
+            const timeText = new Date(recent.timestamp).toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            setRecentSameFileWarning(
+              `File "${selectedFile.name}" (${recent.count} dòng) vừa được bạn import thành công lúc ${timeText} cho kỳ này. Kiểm tra lại để tránh thao tác lặp.`
+            );
+          }
+        }
+      } catch {}
+    }
 
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -765,59 +1100,27 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         }
 
         const rawHeaders = (json[headerRowIdx] as string[]) || [];
-        const normHdrs = rawHeaders.map((h) => normalizeStr(h));
-        const findHdrCol = (keywords: string[]) => {
-          for (const kw of keywords) {
-            const idx = normHdrs.findIndex((h) => h === kw || h.includes(kw));
-            if (idx !== -1) return idx;
-          }
-          return -1;
-        };
-        const hdrMaGV = findHdrCol(['magv', 'manhansu', 'magiangvien', 'manhanvien', 'macanbo']);
-        const hdrHoTen = findHdrCol(['hoten', 'hovaten', 'tengv', 'tengiangvien', 'giangvien']);
-        const hdrMaCV = findHdrCol(['macv', 'macongviec', 'manhiemvu', 'macongtac']);
-        const hdrSoTC = findHdrCol(['sotinchi', 'sotc', 'tinchi']);
-        const hdrSoLuong = findHdrCol([
-          'soluong',
-          'soluongsv',
-          'sosinhvienlop',
-          'sosinhvien',
-          'siso',
-          'sosv',
-          'songaycongtac',
-          'songay',
-          'soluot',
-          'sobai',
-          'sode',
-          'sl',
-        ]);
-        const hdrThucGiang = findHdrCol([
-          'sogiothucgiang',
-          'thucgiang',
-          'sogioquydoi',
-          'gioquydoi',
-          'sotietqcquydoi',
-          'sotietqctutinh',
-          'sotietdinhmucqc',
-          'sotietqc',
-          'sogio',
-        ]);
-        const hdrLopCVHT = findHdrCol([
-          'lopphutrachcvht',
-          'lopphutrach',
-          'lopcvht',
-          'lopcovan',
-          'lopsinhvien',
-          'tenlop',
-          'malop',
-          'lophoc',
-          'lop',
-        ]);
-        const hdrSiSo = findHdrCol(['sosinhvienlop', 'sosinhvien', 'sisosinhvien', 'sisolop', 'siso', 'sosv', 'tongsv']);
-        const hdrXepLoai = findHdrCol(['xeploaicovan', 'xeploai', 'loaicv', 'loaicvht', 'danhgia', 'ketqua']);
+        const potentialKeyRow = json[headerRowIdx + 1];
+        const detectedFieldKeys =
+          Array.isArray(potentialKeyRow) && isSystemKeyRow(potentialKeyRow)
+            ? potentialKeyRow.map((c: any) => String(c ?? '').trim())
+            : undefined;
+        const {
+          colMaGV: hdrMaGV,
+          colHoTen: hdrHoTen,
+          colMaCV: hdrMaCV,
+          colTinChi: hdrSoTC,
+          colSoLuong: hdrSoLuong,
+          colThucGiang: hdrThucGiang,
+          colLopCVHT: hdrLopCVHT,
+          colSiSoCVHT: hdrSiSo,
+          colXepLoai: hdrXepLoai,
+        } = resolveImportColumns(rawHeaders, detectedFieldKeys, mappedDepartmentUnit);
 
-        const candidateRows = json.slice(headerRowIdx + 1).filter((r: any) => {
+        const dataSliceStart = detectedFieldKeys ? headerRowIdx + 2 : headerRowIdx + 1;
+        const candidateRows = json.slice(dataSliceStart).filter((r: any) => {
           if (!r || !Array.isArray(r) || r.length === 0) return false;
+          if (isSystemKeyRow(r)) return false;
           const rowStr = r.map((c: any) => normalizeStr(c)).join(' ').trim();
           if (
             (rowStr.includes('magiangvien') && (rowStr.includes('hovaten') || rowStr.includes('hotengiangvien'))) ||
@@ -896,11 +1199,12 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
         setRawWorkbookData({
           headers: rawHeaders,
+          fieldKeys: detectedFieldKeys,
           headerRowIdx,
           rows: dataRows,
         });
 
-        validateRowsAgainstUnit(dataRows, rawHeaders, headerRowIdx, selectedUnitId);
+        validateRowsAgainstUnit(dataRows, rawHeaders, headerRowIdx, selectedUnitId, detectedFieldKeys);
       } catch (err: any) {
         setFileError('Lỗi khi đọc file Excel: ' + (err?.message || 'Định dạng không được hỗ trợ'));
       }
@@ -926,7 +1230,8 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         rawWorkbookData.rows,
         rawWorkbookData.headers,
         rawWorkbookData.headerRowIdx,
-        unitId
+        unitId,
+        rawWorkbookData.fieldKeys
       );
     }
   };
@@ -1036,10 +1341,16 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
    * - Ở Công tác khác: import ngay các dòng hợp lệ và cập nhật khung báo cáo kết quả bên dưới (bao nhiêu thành công, bao nhiêu dòng sai + chú thích).
    * - Ở các khối khác: mở ô xác nhận lần cuối.
    */
-  // Đối chiếu các dòng hợp lệ với dữ liệu ĐÃ CÓ trên MySQL (cùng kỳ/đợt) để phát hiện trùng khi ở chế độ Nhập bổ sung
+  const isPeriodLocked = isOtherDutyMode && periodStatus === 'locked';
+
+  // Đối chiếu các dòng hợp lệ với dữ liệu ĐÃ CÓ trên MySQL (cùng kỳ/đợt + đơn vị)
   const existingDbRecordMap = useMemo(() => {
-    const map = new Map<string, TeachingRecord>();
-    if (!isOtherDutyMode || !Array.isArray(currentRecords)) return map;
+    const fullMap = new Map<string, TeachingRecord>();
+    const legacyMap = new Map<string, TeachingRecord>();
+    const activeRecordsInPeriod: TeachingRecord[] = [];
+    if (!isOtherDutyMode || !Array.isArray(currentRecords)) {
+      return { fullMap, legacyMap, activeRecordsInPeriod };
+    }
 
     const extractPeriodTokens = (raw: string) => {
       const norm = normalizeStr(raw);
@@ -1064,70 +1375,250 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const maGV = String(rec.maGV || '').trim().toUpperCase();
       const maCV = String(rec.maCV || '').trim().toUpperCase();
       if (!maGV || !maCV) return;
+      activeRecordsInPeriod.push(rec);
       const lopKey = maCV === 'CVHT' ? String(rec.lopCVHT || '').trim().toUpperCase() : '';
-      const key = `${maGV}|${maCV}|${lopKey}`;
-      if (!map.has(key)) map.set(key, rec);
+      const unitKey = normalizeStr(rec.khoaBoMon || '');
+      const fullKey = `${maGV}|${maCV}|${unitKey}|${lopKey}`;
+      const legKey = `${maGV}|${maCV}|${lopKey}`;
+      if (!fullMap.has(fullKey)) fullMap.set(fullKey, rec);
+      if (!legacyMap.has(legKey)) legacyMap.set(legKey, rec);
     });
-    return map;
+    return { fullMap, legacyMap, activeRecordsInPeriod };
   }, [isOtherDutyMode, currentRecords, currentPeriodName]);
 
   const dbOverlapAnalysis = useMemo(() => {
     const newRows: any[] = [];
-    const duplicateRows: Array<{ item: any; existing: TeachingRecord; isQtyChanged: boolean }> = [];
+    const internalDuplicateRows: any[] = [];
+    const duplicateRows: Array<{
+      item: any;
+      existing: TeachingRecord;
+      isQtyChanged: boolean;
+      isChanged: boolean;
+      isLocked: boolean;
+      changeLabels: string[];
+      diffs: Array<{ label: string; before: string; after: string }>;
+    }> = [];
     const overlapWarnings: OtherDutyRowError[] = [];
 
     if (!isOtherDutyMode || parsedRows.length === 0) {
-      return { newRows, duplicateRows, overlapWarnings, changedOverlapCount: 0 };
+      return {
+        newRows,
+        internalDuplicateRows,
+        duplicateRows,
+        overlapWarnings,
+        changedOverlapCount: 0,
+        lockedOverlapCount: 0,
+        unchangedOverlapCount: 0,
+        unitAbsentCount: 0,
+      };
     }
+
+    const normTxt = (v?: string | null) => String(v ?? '').trim();
+    const matchedDbIds = new Set<string>();
+    const fileDutyCodes = new Set<string>();
+    const fileUnitsNorm = new Set<string>();
 
     parsedRows.forEach((item) => {
       if (!item.isUnitValid) return;
       const meta = item.otherDutyMeta;
+      if (meta?.maCV) fileDutyCodes.add(String(meta.maCV).trim().toUpperCase());
+      if (meta?.donVi) {
+        const uNorm = normalizeStr(meta.donVi);
+        if (uNorm) fileUnitsNorm.add(uNorm);
+      }
+
+      if (meta?.isInternalDup) {
+        internalDuplicateRows.push(item);
+        return;
+      }
+
       if (!meta?.maGV || !meta?.maCV) {
         newRows.push(item);
         return;
       }
       const lopKey = meta.maCV === 'CVHT' ? String(meta.lopCVHT || '').trim().toUpperCase() : '';
-      const key = `${meta.maGV.toUpperCase()}|${meta.maCV.toUpperCase()}|${lopKey}`;
-      const existing = existingDbRecordMap.get(key);
+      const unitKey = normalizeStr(meta.donVi || '');
+      const fullKey = `${meta.maGV.toUpperCase()}|${meta.maCV.toUpperCase()}|${unitKey}|${lopKey}`;
+      const legKey = `${meta.maGV.toUpperCase()}|${meta.maCV.toUpperCase()}|${lopKey}`;
+      const exactMatched = existingDbRecordMap.fullMap.get(fullKey);
+      const legacyMatched = existingDbRecordMap.legacyMap.get(legKey);
+      const existing =
+        exactMatched ||
+        (legacyMatched && (!normTxt(legacyMatched.khoaBoMon) || !unitKey) ? legacyMatched : undefined);
+
       if (!existing) {
         newRows.push(item);
         return;
       }
+      matchedDbIds.add(existing.id);
+
+      const isLocked = existing.approvalStatus === 'DA_DUYET';
       const existingQty =
         meta.maCV === 'CVHT'
           ? Number(existing.soSinhVien || existing.soLuong || 0)
           : Number(existing.soLuong ?? existing.soNgayCongTac ?? 0);
       const isQtyChanged = Math.abs(existingQty - Number(meta.soLuong || 0)) > 0.001;
-      duplicateRows.push({ item, existing, isQtyChanged });
+
+      const diffs: Array<{ label: string; before: string; after: string }> = [];
+      const changeLabels: string[] = [];
+      if (isQtyChanged) {
+        changeLabels.push(`SL: ${existingQty} → ${meta.soLuong}`);
+        diffs.push({
+          label: meta.maCV === 'CVHT' ? 'Sĩ số SV' : 'Số lượng',
+          before: String(existingQty),
+          after: String(meta.soLuong),
+        });
+      }
+      if (
+        (meta.maCV === 'DAC1' || meta.maCV === 'DAC2' || Number(existing.soTinChi || 0) > 0 || Number(meta.soTinChi || 0) > 0) &&
+        Math.abs((Number(existing.soTinChi ?? 0) || 0) - Number(meta.soTinChi || 0)) > 0.001
+      ) {
+        changeLabels.push(`Số TC: ${Number(existing.soTinChi ?? 0)} → ${Number(meta.soTinChi || 0)}`);
+        diffs.push({
+          label: 'Số tín chỉ',
+          before: String(Number(existing.soTinChi ?? 0)),
+          after: String(Number(meta.soTinChi || 0)),
+        });
+      }
+      if (meta.maCV === 'CVHT') {
+        if (normTxt(existing.xepLoaiCVHT).toLowerCase() !== normTxt(meta.xepLoaiCVHT).toLowerCase()) {
+          changeLabels.push(`Xếp loại: ${normTxt(existing.xepLoaiCVHT) || '—'} → ${normTxt(meta.xepLoaiCVHT) || '—'}`);
+          diffs.push({
+            label: 'Xếp loại CVHT',
+            before: normTxt(existing.xepLoaiCVHT) || '—',
+            after: normTxt(meta.xepLoaiCVHT) || '—',
+          });
+        }
+        if ((Number(existing.soHocKyCVHT ?? 1) || 1) !== (Number(meta.soHocKyCVHT ?? 1) || 1)) {
+          changeLabels.push(`Số HK: ${Number(existing.soHocKyCVHT ?? 1)} → ${Number(meta.soHocKyCVHT ?? 1)}`);
+          diffs.push({
+            label: 'Số học kỳ CVHT',
+            before: String(Number(existing.soHocKyCVHT ?? 1) || 1),
+            after: String(Number(meta.soHocKyCVHT ?? 1) || 1),
+          });
+        }
+      }
+      if (meta.donVi && normTxt(existing.khoaBoMon) && normalizeStr(existing.khoaBoMon) !== normalizeStr(meta.donVi)) {
+        changeLabels.push('Đơn vị');
+        diffs.push({
+          label: 'Đơn vị',
+          before: normTxt(existing.khoaBoMon) || '—',
+          after: normTxt(meta.donVi) || '—',
+        });
+      }
+      if (meta.noiDung && normTxt(existing.nhiemVuKiemNhiem) && normTxt(existing.nhiemVuKiemNhiem) !== normTxt(meta.noiDung)) {
+        changeLabels.push('Nội dung CV');
+        diffs.push({
+          label: 'Nội dung CV',
+          before: normTxt(existing.nhiemVuKiemNhiem) || '—',
+          after: normTxt(meta.noiDung) || '—',
+        });
+      }
+      if (normTxt(existing.diaBanTuyenSinh) !== normTxt(meta.diaBanTS) && (meta.maCV === 'CTTS' || normTxt(existing.diaBanTuyenSinh))) {
+        changeLabels.push('Địa bàn TS');
+        diffs.push({
+          label: 'Địa bàn tuyển sinh',
+          before: normTxt(existing.diaBanTuyenSinh) || '—',
+          after: normTxt(meta.diaBanTS) || '—',
+        });
+      }
+      if (normTxt(existing.dienGiai1) !== normTxt(meta.dienGiai1)) {
+        changeLabels.push('Diễn giải 1');
+        diffs.push({ label: 'Diễn giải 1', before: normTxt(existing.dienGiai1) || '—', after: normTxt(meta.dienGiai1) || '—' });
+      }
+      if (normTxt(existing.dienGiai2) !== normTxt(meta.dienGiai2)) {
+        changeLabels.push('Diễn giải 2');
+        diffs.push({ label: 'Diễn giải 2', before: normTxt(existing.dienGiai2) || '—', after: normTxt(meta.dienGiai2) || '—' });
+      }
+      if (normTxt(existing.dienGiai3) !== normTxt(meta.dienGiai3)) {
+        changeLabels.push('Diễn giải 3');
+        diffs.push({ label: 'Diễn giải 3', before: normTxt(existing.dienGiai3) || '—', after: normTxt(meta.dienGiai3) || '—' });
+      }
+      if (normTxt(existing.ghiChu) !== normTxt(meta.ghiChu)) {
+        changeLabels.push('Ghi chú');
+        diffs.push({ label: 'Ghi chú', before: normTxt(existing.ghiChu) || '—', after: normTxt(meta.ghiChu) || '—' });
+      }
+      const existingQC = Number(existing.tongTietQC ?? existing.tongSoGioTheoCV ?? 0) || 0;
+      const newQC = Number(meta.gioQC || 0) || 0;
+      if (newQC > 0 && Math.abs(existingQC - newQC) > 0.05) {
+        if (!isQtyChanged) changeLabels.push(`Giờ QC: ${existingQC} → ${newQC}`);
+        diffs.push({
+          label: 'Giờ quy chuẩn',
+          before: existingQC.toLocaleString('vi-VN', { maximumFractionDigits: 2 }),
+          after: newQC.toLocaleString('vi-VN', { maximumFractionDigits: 2 }),
+        });
+      }
+
+      const isChanged = diffs.length > 0;
+      duplicateRows.push({ item, existing, isQtyChanged, isChanged, isLocked, changeLabels, diffs });
 
       overlapWarnings.push({
         rowNumber: item.rowNum,
         maGV: meta.maGV,
         hoTen: meta.hoTen,
         maCV: meta.maCV,
-        reason: isQtyChanged
-          ? `Đã có trên hệ thống (SL cũ: ${existingQty} → file: ${meta.soLuong})`
+        reason: isLocked
+          ? 'Đã duyệt thanh toán — được khóa bảo vệ'
+          : isChanged
+          ? `Trùng dữ liệu cũ (${changeLabels.join(', ')})`
           : `Đã có trên hệ thống (SL: ${existingQty}, giống dữ liệu đang lưu)`,
-        note:
-          appendDuplicateStrategy === 'skip_existing'
-            ? 'Sẽ được bỏ qua khi Nhập bổ sung để tránh nhân đôi giờ QC.'
-            : appendDuplicateStrategy === 'upsert_existing'
-            ? existing.approvalStatus === 'DA_DUYET'
-              ? 'Dòng cũ đã duyệt thanh toán, sẽ được giữ nguyên.'
-              : isQtyChanged
-              ? 'Sẽ cập nhật số lượng mới và ghi nhận vào Nhật ký thay đổi.'
-              : 'Giống dữ liệu cũ, sẽ giữ nguyên.'
-            : 'Bạn đã chọn "Vẫn chèn tất cả" — dòng này sẽ được thêm mới.',
+        note: isLocked
+          ? 'Dòng đã duyệt thanh toán (DA_DUYET) luôn được giữ nguyên, không bị ghi đè.'
+          : !localAppendMode
+          ? replaceModeScope === 'unit'
+            ? 'Chế độ Đồng bộ toàn đơn vị: bản ghi này sẽ được thay mới theo file.'
+            : isChanged
+            ? 'Chế độ Ghi đè: dữ liệu trong file sẽ đè lên dữ liệu hệ thống.'
+            : 'Chế độ Ghi đè: dữ liệu giống hệt hệ thống.'
+          : appendDuplicateStrategy === 'skip_existing'
+          ? isChanged
+            ? 'Bạn chọn "Giữ dữ liệu cũ" — dòng này được giữ nguyên trên hệ thống.'
+            : 'Dữ liệu không đổi, hệ thống tự bỏ qua để chỉ import dòng mới.'
+          : appendDuplicateStrategy === 'upsert_existing'
+          ? isChanged
+            ? 'Bạn chọn "Đè lên dữ liệu cũ" — sẽ cập nhật và ghi Nhật ký.'
+            : 'Giống dữ liệu cũ, sẽ giữ nguyên.'
+          : 'Bạn đã chọn "Vẫn chèn tất cả" — dòng này sẽ được thêm mới tách biệt.',
       });
     });
 
-    const changedOverlapCount = duplicateRows.filter((d) => d.isQtyChanged).length;
-    return { newRows, duplicateRows, overlapWarnings, changedOverlapCount };
-  }, [isOtherDutyMode, parsedRows, existingDbRecordMap, appendDuplicateStrategy]);
+    // Đếm các dòng chưa duyệt thuộc đúng mã CV & đơn vị trong file nhưng vắng mặt khỏi file (phục vụ Đồng bộ toàn đơn vị)
+    let unitAbsentCount = 0;
+    existingDbRecordMap.activeRecordsInPeriod.forEach((rec) => {
+      if (rec.approvalStatus === 'DA_DUYET' || matchedDbIds.has(rec.id)) return;
+      const rCode = String(rec.maCV || '').trim().toUpperCase();
+      if (fileDutyCodes.size > 0 && !fileDutyCodes.has(rCode)) return;
+      if (fileUnitsNorm.size > 0) {
+        const rUnit = normalizeStr(rec.khoaBoMon || '');
+        if (!fileUnitsNorm.has(rUnit)) return;
+      }
+      unitAbsentCount++;
+    });
+
+    const lockedOverlapCount = duplicateRows.filter((d) => d.isLocked).length;
+    const changedOverlapCount = duplicateRows.filter((d) => !d.isLocked && d.isChanged).length;
+    const unchangedOverlapCount = duplicateRows.length - lockedOverlapCount - changedOverlapCount;
+    return {
+      newRows,
+      internalDuplicateRows,
+      duplicateRows,
+      overlapWarnings,
+      changedOverlapCount,
+      lockedOverlapCount,
+      unchangedOverlapCount,
+      unitAbsentCount,
+    };
+  }, [
+    isOtherDutyMode,
+    parsedRows,
+    existingDbRecordMap,
+    appendDuplicateStrategy,
+    localAppendMode,
+    replaceModeScope,
+  ]);
 
   const handleTriggerImport = async () => {
-    if (!file || parsedRows.length === 0) return;
+    if (!file || parsedRows.length === 0 || isPeriodLocked) return;
 
     if (isOtherDutyMode) {
       setFileError(null);
@@ -1140,61 +1631,94 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
       const targetRows =
         localAppendMode && appendDuplicateStrategy === 'skip_existing'
           ? dbOverlapAnalysis.newRows
-          : validRows;
+          : localAppendMode && appendDuplicateStrategy === 'insert_all'
+          ? validRows
+          : validRows.filter((r) => !r.otherDutyMeta?.isInternalDup);
 
       if (targetRows.length === 0) {
         setFileError(
-          `Toàn bộ ${validRows.length} dòng trong file đã có trên hệ thống (0 dòng mới). Hãy chọn "Cập nhật dòng trùng + Thêm mới" nếu muốn cập nhật số liệu cũ.`
+          dbOverlapAnalysis.changedOverlapCount > 0
+            ? `Toàn bộ ${validRows.length} dòng trong file đã có trên hệ thống (0 dòng mới), trong đó có ${dbOverlapAnalysis.changedOverlapCount} dòng thay đổi dữ liệu. Hãy chọn "Đè lên dữ liệu cũ có thay đổi" nếu muốn cập nhật.`
+            : `Toàn bộ ${validRows.length} dòng trong file đã có trên hệ thống và không có dòng mới để bổ sung.`
         );
         return;
       }
 
       const records = buildRecordsFromRows(targetRows);
 
-      // Xác nhận trước khi Ghi đè nếu thao tác sẽ xóa dữ liệu hiện có trên DB hoặc file còn dòng sai bị bỏ qua
+      // Chế độ Ghi đè: bật xác nhận theo phạm vi Ghi đè dòng trùng (matched) hay Đồng bộ toàn đơn vị (unit)
       if (!localAppendMode) {
-        const fileCodes = new Set(
-          records.map((r) => String(r.maCV || targetJobDuty?.maCV || '').trim().toUpperCase()).filter(Boolean)
-        );
-        const fileUnits = new Set(
-          records.map((r) => normalizeStr(r.khoaBoMon || '')).filter(Boolean)
-        );
-        let replaceExistingCount = 0;
-        existingDbRecordMap.forEach((rec) => {
-          const recCode = String(rec.maCV || '').trim().toUpperCase();
-          if (fileCodes.size > 0 && !fileCodes.has(recCode)) return;
-          if (fileUnits.size > 0) {
-            const recUnitNorm = normalizeStr(rec.khoaBoMon || '');
-            if (!fileUnits.has(recUnitNorm)) return;
-          }
-          if (rec.approvalStatus !== 'DA_DUYET') {
-            replaceExistingCount++;
-          }
-        });
+        const dupCount = dbOverlapAnalysis.duplicateRows.length;
+        const editableDupCount = dupCount - dbOverlapAnalysis.lockedOverlapCount;
+        const changedDupCount = dbOverlapAnalysis.changedOverlapCount;
+        const lockedDupCount = dbOverlapAnalysis.lockedOverlapCount;
+        const newCount = dbOverlapAnalysis.newRows.length;
+        const absentCount = dbOverlapAnalysis.unitAbsentCount;
 
-        if (replaceExistingCount > 0 || otherDutyErrors.length > 0) {
+        if (replaceModeScope === 'unit') {
+          if (editableDupCount > 0 || absentCount > 0 || otherDutyErrors.length > 0) {
+            const ok = await confirmDelete({
+              title: 'Xác nhận đồng bộ toàn danh sách đơn vị theo file',
+              targetName: `Thay thế ${editableDupCount + absentCount} dòng hiện có bằng ${records.length} dòng trong file`,
+              targetType: `Đồng bộ toàn đơn vị — ${targetJobDuty?.maCV || currentDeptMeta.name}`,
+              message: `Bạn đã chọn "Đồng bộ toàn danh sách đơn vị": hệ thống sẽ chuyển ${editableDupCount + absentCount} bản ghi chưa duyệt của đơn vị (gồm ${absentCount} người không có trong file) vào Thùng rác và nạp lại ${records.length} dòng từ file.${
+                lockedDupCount > 0 ? ` (${lockedDupCount} dòng đã duyệt thanh toán vẫn được giữ nguyên)` : ''
+              }${otherDutyErrors.length > 0 ? ` (${otherDutyErrors.length} dòng lỗi sẽ bỏ qua)` : ''}`,
+              dangerNotice:
+                absentCount > 0
+                  ? `Cảnh báo: Có ${absentCount} bản ghi không xuất hiện trong file sẽ bị gỡ khỏi danh sách chính (có thể khôi phục tại Thùng rác / Nhật ký).`
+                  : 'Toàn bộ lịch sử thay đổi và nút Hoàn tác sẽ được lưu tự động trong Nhật ký.',
+              confirmText: 'Xác nhận đồng bộ đơn vị',
+              cancelText: 'Hủy bỏ',
+            });
+            if (!ok) return;
+          }
+        } else if (dupCount > 0 || otherDutyErrors.length > 0) {
           const ok = await confirmDelete({
             title:
-              otherDutyErrors.length > 0
-                ? 'Cảnh báo file còn dòng sai khi Ghi đè'
-                : 'Xác nhận xóa dữ liệu cũ để ghi đè',
-            targetName: `${records.length} dòng hợp lệ${otherDutyErrors.length > 0 ? ` (${otherDutyErrors.length} dòng sai sẽ bỏ qua)` : ''}`,
-            targetType: `Ghi đè theo đơn vị — ${targetJobDuty?.maCV || currentDeptMeta.name}`,
+              dupCount > 0
+                ? 'Thông báo trùng dữ liệu — Xác nhận ghi đè'
+                : 'Cảnh báo file còn dòng sai khi Ghi đè',
+            targetName:
+              dupCount > 0
+                ? `${editableDupCount} dòng trùng${changedDupCount > 0 ? ` (${changedDupCount} dòng có thay đổi)` : ''} · ${newCount} dòng mới`
+                : `${records.length} dòng hợp lệ (${otherDutyErrors.length} dòng sai sẽ bỏ qua)`,
+            targetType: `Ghi đè dữ liệu trùng — ${targetJobDuty?.maCV || currentDeptMeta.name}`,
             message:
-              otherDutyErrors.length > 0 && replaceExistingCount > 0
-                ? `Bạn có chắc chắn muốn xóa ${replaceExistingCount} bản ghi chưa duyệt hiện có trên hệ thống để thay bằng ${records.length} dòng hợp lệ không? Lưu ý: ${otherDutyErrors.length} dòng lỗi sẽ KHÔNG được nhập.`
-                : otherDutyErrors.length > 0
-                ? `File đang có ${otherDutyErrors.length} dòng bị lỗi sẽ bị bỏ qua. Bạn có chắc chắn chỉ import ${records.length} dòng hợp lệ không?`
-                : `Chế độ Ghi đè sẽ xóa ${replaceExistingCount} bản ghi chưa duyệt hiện có thuộc đơn vị trong file để thay bằng ${records.length} dòng mới. Bạn có chắc chắn muốn xóa dữ liệu cũ để ghi đè không?`,
+              dupCount > 0
+                ? `Hệ thống phát hiện ${dupCount} dòng trong file đã tồn tại trên hệ thống${
+                    changedDupCount > 0 ? ` (trong đó ${changedDupCount} dòng chưa duyệt có thay đổi số liệu)` : ''
+                  }${lockedDupCount > 0 ? ` · ${lockedDupCount} dòng đã duyệt thanh toán sẽ được giữ nguyên` : ''}${
+                    newCount > 0 ? ` và ${newCount} dòng mới` : ''
+                  }. Bạn có chắc chắn muốn lấy dữ liệu từ file đè lên các dòng trùng chưa duyệt không?${
+                    otherDutyErrors.length > 0 ? ` (${otherDutyErrors.length} dòng lỗi sẽ bỏ qua)` : ''
+                  }`
+                : `File đang có ${otherDutyErrors.length} dòng bị lỗi sẽ bị bỏ qua. Bạn có chắc chắn chỉ import ${records.length} dòng hợp lệ không?`,
             dangerNotice:
-              replaceExistingCount > 0 && records.length < replaceExistingCount
-                ? `File mới (${records.length} dòng) ít hơn dữ liệu hiện có (${replaceExistingCount} dòng). Các dòng không có trong file sẽ bị xóa (có thể đối soát lại ở Nhật ký).`
-                : 'Bản ghi đã duyệt thanh toán (nếu có) vẫn được giữ nguyên; lịch sử thay đổi sẽ lưu tự động trong Nhật ký.',
+              'Các dòng trùng chưa duyệt sẽ được cập nhật theo dữ liệu trong file và có thể Hoàn tác tại Nhật ký. Dữ liệu khác không nằm trong file vẫn giữ nguyên.',
             confirmText: 'Xác nhận ghi đè',
             cancelText: 'Hủy bỏ',
           });
           if (!ok) return;
         }
+      } else if (
+        appendDuplicateStrategy === 'upsert_existing' &&
+        dbOverlapAnalysis.changedOverlapCount > 0
+      ) {
+        const ok = await confirmDelete({
+          title: 'Xác nhận đè lên dữ liệu cũ có thay đổi',
+          targetName: `Đè ${dbOverlapAnalysis.changedOverlapCount} dòng đổi + Thêm ${dbOverlapAnalysis.newRows.length} dòng mới`,
+          targetType: `Nhập bổ sung — ${targetJobDuty?.maCV || currentDeptMeta.name}`,
+          message: `Bạn đã chọn phương án "Đè lên dữ liệu cũ": hệ thống sẽ cập nhật ${dbOverlapAnalysis.changedOverlapCount} dòng chưa duyệt đã thay đổi theo file mới và thêm ${dbOverlapAnalysis.newRows.length} dòng mới.${
+            dbOverlapAnalysis.lockedOverlapCount > 0
+              ? ` (${dbOverlapAnalysis.lockedOverlapCount} dòng đã duyệt thanh toán được giữ nguyên)`
+              : ''
+          }`,
+          dangerNotice: 'Các thay đổi được lưu chi tiết (Trước → Sau) và hỗ trợ Hoàn tác 1-click trong Nhật ký.',
+          confirmText: 'Đè lên & Import',
+          cancelText: 'Xem lại',
+        });
+        if (!ok) return;
       }
 
       setIsImporting(true);
@@ -1203,18 +1727,30 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
           records,
           localAppendMode,
           file.name,
-          localAppendMode ? appendDuplicateStrategy : undefined
+          localAppendMode ? appendDuplicateStrategy : undefined,
+          !localAppendMode ? replaceModeScope : undefined
         );
         if (res && res.success === false) {
           setFileError(res.message || 'Lỗi khi lưu dữ liệu xuống MySQL.');
         } else {
+          const importedCnt = res?.inserted ?? records.length;
+          try {
+            const rawHist = localStorage.getItem('tdu_recent_other_imports_v1');
+            const prevItems = rawHist
+              ? (JSON.parse(rawHist) as Array<{ key: string; timestamp: number; count: number }>)
+              : [];
+            const fp = `${currentPeriodName}|${targetJobDuty?.maCV || mappedDepartmentUnit}|${file.name}|${file.size}`;
+            const nextItems = [
+              { key: fp, timestamp: Date.now(), count: importedCnt },
+              ...prevItems.filter((i) => i.key !== fp && Date.now() - i.timestamp < 24 * 60 * 60 * 1000),
+            ].slice(0, 20);
+            localStorage.setItem('tdu_recent_other_imports_v1', JSON.stringify(nextItems));
+          } catch {}
           setImportResult({
-            importedCount: res?.inserted ?? records.length,
+            importedCount: importedCnt,
             errorCount: otherDutyErrors.length,
             errors: otherDutyErrors,
-            warnings: localAppendMode
-              ? [...otherDutyWarnings, ...dbOverlapAnalysis.overlapWarnings]
-              : otherDutyWarnings,
+            warnings: [...otherDutyWarnings, ...dbOverlapAnalysis.overlapWarnings],
             fileName: file.name,
             message: res?.message,
           });
@@ -1243,99 +1779,50 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   };
 
   const buildRecordsFromRows = (rowsToImport: any[]): TeachingRecord[] => {
-
-    const rawHeaders = parsedRows[0]?.headers || [];
-    const normHeaders = rawHeaders.map((h: any) => normalizeStr(h));
-
-    const getCol = (keywords: string[], fallback: number): number => {
-      for (const kw of keywords) {
-        const foundIdx = normHeaders.findIndex((h: string) => h === kw || h.includes(kw));
-        if (foundIdx !== -1) return foundIdx;
-      }
-      return fallback;
-    };
-
-    const colMaGV = getCol(['magv', 'manhansu', 'magiangvien', 'ma', 'manhanvien'], 1);
-    const colHoTen = getCol(['hoten', 'hovaten', 'tengv', 'giangvien', 'tengiangvien', 'hotengiangvien'], 2);
-    const colHocVi = getCol(
-      ['hocvi', 'hocham', 'chucdanh', 'hochocvi', 'hochamhocvi'],
-      mappedDepartmentUnit === 'nckh' ? 3 : mappedDepartmentUnit === 'dao_tao' ? 12 : -1
-    );
-    const colKhoa = getCol(
-      ['donvi', 'khoabomon', 'khoa', 'bomon', 'phongban'],
-      mappedDepartmentUnit === 'nckh' ? 4 : mappedDepartmentUnit === 'dao_tao' ? 13 : -1
-    );
-    const colHocPhan = getCol(
-      [
-        'tenbaibaokhoahoc',
-        'tenbaibao',
-        'tenbaibaocaoseminar',
-        'tenbaiseminar',
-        'tendetainckh',
-        'tendetai',
-        'tenbai',
-        'baibao',
-        'seminar',
-        'detai',
-        'tencongtrinh',
-        'mongiangday',
-        'tenhocphan',
-        'hocphan',
-        'tenmon',
-        'monhoc',
-        'nhiemvu',
-        'tencongviec',
-        'tencv',
-        'luanvan',
-        'noidungnckh',
-        'noidung',
-      ],
-      mappedDepartmentUnit === 'nckh' ? 5 : mappedDepartmentUnit === 'dao_tao' ? 3 : -1
-    );
-    const colMaLop = getCol(['lop', 'malophocphan', 'malop', 'lophp', 'madetai', 'soissn', 'mabaibao', 'maseminar'], -1);
-    const colTheLoaiNCKH = getCol(['theloainckh', 'theloai', 'loaihinhnckh', 'loaihoatdong', 'loai'], -1);
-    const colGioQCNCKH = getCol(
-      ['sogioquydoi', 'gioquydoi', 'sotietquydoi', 'tietquydoi', 'sogioqcnckh', 'soqc', 'sotietqcquydoi', 'sogio', 'sotiet'],
-      mappedDepartmentUnit === 'nckh' ? 6 : -1
-    );
-    const colDienGiai1 = getCol(['diengiai1', 'diengia1'], -1);
-    const colDienGiai2 = getCol(['diengiai2', 'diengia2'], -1);
-    const colDienGiai3 = getCol(['diengiai3', 'diengia3'], -1);
-    const colGhiChu = getCol(['ghichu', 'ghichuvaitro', 'vaitro', 'note', 'chuthich'], mappedDepartmentUnit === 'nckh' ? 10 : -1);
-    const colMucDoHoanThanh = getCol(['mucdohoanthanh', 'hoanthanh', 'mucdo'], -1);
-    const colMaCV = getCol(['macv', 'macongviec', 'manhiemvu', 'macongtac'], -1);
-    const colSoLuong = getCol(['soluong', 'soluongsv', 'sosinhvienlop', 'sosinhvien', 'siso', 'sosv', 'songay', 'soluot', 'sobai', 'sode', 'sl'], -1);
-    const colDieuKien = getCol(['dieukien', 'donvitinh', 'dinhmuc', 'dvt'], -1);
-    const colCanCu = getCol(['cancu', 'thoigian', 'quyetdinh', 'soqd', 'thoigianphancong'], -1);
-    const colSinhVien = getCol(['sosinhvienlop', 'sosinhvien', 'sosv', 'sisosinhvien', 'sisolop', 'siso', 'tongsv'], mappedDepartmentUnit === 'dao_tao' ? 5 : -1);
-    const colNhom = getCol(['sonhom', 'nhom'], mappedDepartmentUnit === 'dao_tao' ? 6 : -1);
-    const colGioMH = getCol(['sogiomonhoc', 'giomonhoc', 'giomh'], mappedDepartmentUnit === 'dao_tao' ? 7 : -1);
-    const colThucGiang = getCol(
-      ['sogiothucgiang', 'thucgiang', 'giothucgiang', 'sogioquydoi', 'gioquydoi', 'tietquydoi', 'sogio', 'sotietqcquydoi', 'sotietqctutinh', 'sotietdinhmucqc', 'sotietqc', 'gioqc'],
-      mappedDepartmentUnit === 'dao_tao' ? 8 : -1
-    );
-    const colHsLop = getCol(['hesolopnhom', 'hesolop', 'hesonhom', 'hslop'], mappedDepartmentUnit === 'dao_tao' ? 9 : -1);
-    const colHsTC = getCol(['hesotinchi', 'hesotc', 'hstc'], mappedDepartmentUnit === 'dao_tao' ? 10 : -1);
-    const colPhanLoai = getCol(['phanloaigiangday', 'phanloai', 'loaihinh', 'hinhthuc'], mappedDepartmentUnit === 'dao_tao' ? 11 : -1);
-    const colSTK = getCol(['sotaikhoan', 'sotk', 'stk', 'taikhoan'], mappedDepartmentUnit === 'dao_tao' ? 14 : -1);
-    const colNganHang = getCol(['nganhang'], mappedDepartmentUnit === 'dao_tao' ? 15 : -1);
-    const colDot = getCol(['dotthanhtoan', 'dot'], mappedDepartmentUnit === 'dao_tao' ? 16 : -1);
-    const colIdKy = getCol(['idky', 'dotid', 'idkythanhtoan'], -1);
-    const colHocKy = normHeaders.findIndex((h: string) => h === 'hocky' || h === 'hk');
-    const colNamHoc = getCol(['namhoc'], -1);
-    const colNgaySinh = getCol(['ngaysinh', 'sinh'], -1);
-    const colCCCD = getCol(['socccd', 'cccd', 'cmnd', 'cancuoc'], -1);
-    const colLT = getCol(['tietlythuyet', 'tietlt', 'lythuyet', 'lt'], -1);
-    const colTH = getCol(['tietthuchanh', 'tietth', 'thuchanh', 'th'], -1);
-    const colTinChi = getCol(['sotinchi', 'tinchi', 'sotc', 'tc'], -1);
-    const colXepLoai = getCol(['xeploaicovan', 'xeploai', 'loaicv', 'loaicvht', 'danhgia', 'ketqua'], -1);
-    const colSoHK = getCol(['sohockycovan', 'sohocky', 'sohk', 'thoigiancovan'], -1);
-    const colLopCVHT = getCol(
-      ['lopphutrachcvht', 'lopphutrach', 'lopcvht', 'lopcovan', 'lopsinhvien', 'tenlop', 'malop', 'lophoc', 'lop'],
-      -1
-    );
-    const colSoNgay = getCol(['songaycongtac', 'songay'], -1);
-    const colDiaBan = getCol(['diaban', 'truongthpt'], -1);
+    const rawHeaders = parsedRows[0]?.headers || rawWorkbookData?.headers || [];
+    const fieldKeys = parsedRows[0]?.fieldKeys || rawWorkbookData?.fieldKeys;
+    const {
+      colMaGV,
+      colHoTen,
+      colHocVi,
+      colKhoa,
+      colHocPhan,
+      colMaLop,
+      colTheLoaiNCKH,
+      colGioQCNCKH,
+      colDienGiai1,
+      colDienGiai2,
+      colDienGiai3,
+      colGhiChu,
+      colMucDoHoanThanh,
+      colMaCV,
+      colSoLuong,
+      colDieuKien,
+      colCanCu,
+      colSinhVien,
+      colNhom,
+      colGioMH,
+      colThucGiang,
+      colHsLop,
+      colHsTC,
+      colPhanLoai,
+      colSTK,
+      colNganHang,
+      colDot,
+      colIdKy,
+      colHocKy,
+      colNamHoc,
+      colNgaySinh,
+      colCCCD,
+      colLT,
+      colTH,
+      colTinChi,
+      colXepLoai,
+      colSoHK,
+      colLopCVHT,
+      colSoNgay,
+      colDiaBan,
+    } = resolveImportColumns(rawHeaders, fieldKeys, mappedDepartmentUnit);
 
     const records: TeachingRecord[] = rowsToImport.map((item, index) => {
       const vals = item.values;
@@ -1830,7 +2317,16 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                    {rawWorkbookData?.fieldKeys && rawWorkbookData.fieldKeys.length > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-md font-semibold text-[11px]"
+                        title="Hệ thống đã nhận diện hàng biến ẩn để gán cố định chính xác từng cột dữ liệu"
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>Gán cứng cột theo biến</span>
+                      </span>
+                    )}
                     <span className="px-2 py-0.5 bg-emerald-100/90 text-emerald-800 rounded-md font-semibold text-[11px]">
                       {validRowCount} hợp lệ
                     </span>
@@ -1867,6 +2363,32 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
             {/* ======================================================== */}
             {isOtherDutyMode && (
               <>
+                {isPeriodLocked && (
+                  <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 flex items-center gap-2.5 text-[12px] text-rose-900">
+                    <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                    <div>
+                      <span className="font-bold">Kỳ thanh toán đã khóa:</span> bạn chỉ có thể kiểm tra trước nội dung file, chức năng import/ghi đè đã được khóa.
+                    </div>
+                  </div>
+                )}
+
+                {recentSameFileWarning && !importResult && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 flex items-center justify-between gap-2 text-[11.5px] text-amber-950">
+                    <div className="flex items-center gap-2">
+                      <History className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>{recentSameFileWarning}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setRecentSameFileWarning(null)}
+                      className="p-0.5 text-amber-700 hover:text-amber-950 cursor-pointer shrink-0"
+                      title="Ẩn cảnh báo"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-slate-50 rounded-xl border border-slate-200">
                   <div className="flex items-center gap-2 text-[11.5px]">
                     <span className="text-slate-600 font-medium">Chế độ import:</span>
@@ -1877,14 +2399,14 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                         setImportResult(null);
                         setFileError(null);
                       }}
-                      title="Chỉ ghi đè dữ liệu chưa duyệt của đúng đơn vị/Khoa có trong file (giữ nguyên dữ liệu của Khoa khác)"
+                      title="Dữ liệu đã có trong hệ thống nếu file có nữa sẽ bị lấy dữ liệu từ file đè lên (có thông báo trùng & xác nhận)"
                       className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer font-medium ${
                         !localAppendMode
                           ? 'bg-slate-900 text-white shadow-2xs font-bold'
                           : 'bg-white text-slate-600 hover:bg-slate-200/60 border border-slate-200'
                       }`}
                     >
-                      Ghi đè theo đơn vị
+                      Ghi đè
                     </button>
                     <button
                       type="button"
@@ -1893,7 +2415,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                         setImportResult(null);
                         setFileError(null);
                       }}
-                      title="Giữ nguyên dữ liệu đã import trước đó và bổ sung thêm dòng mới từ file này"
+                      title="Giữ nguyên dữ liệu cũ; chỉ import thêm các dòng mới. Nếu dữ liệu cũ thay đổi sẽ hỏi giữ cũ hay đè lên"
                       className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer font-medium ${
                         localAppendMode
                           ? 'bg-slate-900 text-white shadow-2xs font-bold'
@@ -1913,22 +2435,28 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                         : validRowCount;
                     const effectiveCount = localAppendMode ? appendTargetCount : validRowCount;
                     const isBtnDisabled =
-                      !file || effectiveCount === 0 || isImporting || Boolean(importResult);
+                      isPeriodLocked || !file || effectiveCount === 0 || isImporting || Boolean(importResult);
 
-                    const buttonLabel = isImporting
+                    const buttonLabel = isPeriodLocked
+                      ? 'Kỳ đã khóa'
+                      : isImporting
                       ? 'Đang import...'
                       : importResult
                       ? `Đã import (${importResult.importedCount} dòng)`
                       : !localAppendMode
-                      ? `Import dữ liệu (${validRowCount} dòng)`
+                      ? replaceModeScope === 'unit'
+                        ? `Đồng bộ toàn đơn vị (${validRowCount} dòng)`
+                        : dbOverlapAnalysis.duplicateRows.length > 0
+                        ? `Ghi đè & Import (${validRowCount} dòng)`
+                        : `Import dữ liệu (${validRowCount} dòng)`
                       : !hasDbOverlapInAppend
                       ? `Import bổ sung (${validRowCount} dòng)`
                       : appendDuplicateStrategy === 'skip_existing'
                       ? dbOverlapAnalysis.newRows.length > 0
-                        ? `Import ${dbOverlapAnalysis.newRows.length} dòng mới`
+                        ? `Chỉ import ${dbOverlapAnalysis.newRows.length} dòng mới`
                         : `Không có dòng mới (0/${validRowCount})`
                       : appendDuplicateStrategy === 'upsert_existing'
-                      ? `Cập nhật & Bổ sung (${validRowCount} dòng)`
+                      ? `Đè ${dbOverlapAnalysis.changedOverlapCount} dòng đổi + Thêm ${dbOverlapAnalysis.newRows.length} mới`
                       : `Import tất cả (${validRowCount} dòng)`;
 
                     return (
@@ -1942,120 +2470,283 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                             : 'bg-[#005325] hover:bg-[#00421d] text-white cursor-pointer border border-[#005325]'
                         }`}
                       >
-                        <UploadCloud className="w-4 h-4" />
+                        {isPeriodLocked ? <Lock className="w-4 h-4" /> : <UploadCloud className="w-4 h-4" />}
                         <span>{buttonLabel}</span>
                       </button>
                     );
                   })()}
                 </div>
 
-                {/* CẢNH BÁO & TÙY CHỌN XỬ LÝ TRÙNG KHI NHẬP BỔ SUNG */}
-                {file && !importResult && localAppendMode && dbOverlapAnalysis.duplicateRows.length > 0 && (
-                  <div className="rounded-2xl border border-amber-300 bg-amber-50/75 p-3.5 space-y-2.5 animate-fadeIn">
-                    <div className="flex items-start gap-2.5">
-                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                      <div className="text-[12px] text-amber-950 leading-relaxed">
-                        <div className="font-bold">
-                          Phát hiện {dbOverlapAnalysis.duplicateRows.length} dòng đã tồn tại trên hệ thống &{' '}
-                          <span className="text-[#005325]">{dbOverlapAnalysis.newRows.length} dòng mới</span>
-                        </div>
-                        <div className="text-[11px] text-amber-800 mt-0.5">
-                          Trong kỳ hiện tại đã có sẵn dữ liệu trùng Mã GV + Mã CV{targetJobDuty?.maCV === 'CVHT' ? ' + Lớp CVHT' : ''}. Chọn cách xử lý phù hợp:
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-1.5 text-[11.5px]">
-                      <label
-                        className={`flex items-start gap-2.5 p-2 rounded-xl border cursor-pointer transition-colors ${
-                          appendDuplicateStrategy === 'skip_existing'
-                            ? 'bg-white border-[#005325] ring-1 ring-[#005325]/25'
-                            : 'bg-white/60 border-amber-200 hover:bg-white'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="appendDuplicateStrategy"
-                          checked={appendDuplicateStrategy === 'skip_existing'}
-                          onChange={() => {
-                            setAppendDuplicateStrategy('skip_existing');
-                            setFileError(null);
-                          }}
-                          className="mt-0.5 accent-[#005325] cursor-pointer"
-                        />
-                        <div>
-                          <div className="font-bold text-slate-900">
-                            Chỉ thêm {dbOverlapAnalysis.newRows.length} dòng mới (bỏ qua {dbOverlapAnalysis.duplicateRows.length} dòng đã có)
-                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-[#005325] text-[10px] font-bold">
-                              Khuyên dùng
+                {/* THÔNG BÁO TRÙNG & PHẠM VI KHI Ở CHẾ ĐỘ GHI ĐÈ */}
+                {file && !importResult && !localAppendMode && (dbOverlapAnalysis.duplicateRows.length > 0 || dbOverlapAnalysis.unitAbsentCount > 0) && (
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2.5 animate-fadeIn">
+                    <div className="flex items-start justify-between gap-2.5 flex-wrap">
+                      <div className="flex items-start gap-2.5 flex-1 min-w-[260px]">
+                        <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <div className="text-[12px] text-amber-950 leading-relaxed flex-1">
+                          <div className="font-bold flex flex-wrap items-center gap-1.5">
+                            <span>
+                              Thông báo trùng (Ghi đè): {dbOverlapAnalysis.duplicateRows.length} dòng đã có trên hệ thống
                             </span>
-                          </div>
-                          <div className="text-[11px] text-slate-600">
-                            An toàn nhất khi bạn mở lại file cũ điền nối thêm giảng viên mới — không bị nhân đôi giờ QC của người cũ.
-                          </div>
-                        </div>
-                      </label>
-
-                      <label
-                        className={`flex items-start gap-2.5 p-2 rounded-xl border cursor-pointer transition-colors ${
-                          appendDuplicateStrategy === 'upsert_existing'
-                            ? 'bg-white border-blue-600 ring-1 ring-blue-600/20'
-                            : 'bg-white/60 border-amber-200 hover:bg-white'
-                        }`}
-                      >
-                        <input
-                          type="radio"
-                          name="appendDuplicateStrategy"
-                          checked={appendDuplicateStrategy === 'upsert_existing'}
-                          onChange={() => {
-                            setAppendDuplicateStrategy('upsert_existing');
-                            setFileError(null);
-                          }}
-                          className="mt-0.5 accent-blue-600 cursor-pointer"
-                        />
-                        <div>
-                          <div className="font-bold text-slate-900">
-                            Cập nhật {dbOverlapAnalysis.duplicateRows.length} dòng trùng + Thêm {dbOverlapAnalysis.newRows.length} dòng mới
                             {dbOverlapAnalysis.changedOverlapCount > 0 && (
-                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-bold">
-                                {dbOverlapAnalysis.changedOverlapCount} dòng có đổi số lượng
+                              <span className="px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[10.5px] font-bold">
+                                {dbOverlapAnalysis.changedOverlapCount} dòng có thay đổi
+                              </span>
+                            )}
+                            {dbOverlapAnalysis.lockedOverlapCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[10.5px] font-bold">
+                                {dbOverlapAnalysis.lockedOverlapCount} dòng đã duyệt (khóa bảo vệ)
+                              </span>
+                            )}
+                            {dbOverlapAnalysis.newRows.length > 0 && (
+                              <span className="text-[#005325] font-bold">
+                                · {dbOverlapAnalysis.newRows.length} dòng mới
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-600">
-                            Cập nhật số liệu mới cho các dòng trùng (không xóa giảng viên khác) và ghi rõ chỗ thay đổi vào Nhật ký.
+                          <div className="text-[11.5px] text-amber-900 mt-0.5">
+                            {replaceModeScope === 'unit' ? (
+                              <>
+                                Chế độ <b>Đồng bộ toàn đơn vị</b> sẽ thay thế toàn bộ dữ liệu chưa duyệt của đơn vị trong file bằng file này (sẽ xóa mềm <b>{dbOverlapAnalysis.unitAbsentCount}</b> dòng vắng mặt khỏi file).
+                              </>
+                            ) : (
+                              <>
+                                Khi bấm <b>Ghi đè &amp; Import</b>, hệ thống lấy dữ liệu trong file <b>đè lên</b> các dòng trùng chưa duyệt và thêm dòng mới (giữ nguyên các dòng không nằm trong file).
+                              </>
+                            )}
                           </div>
                         </div>
-                      </label>
+                      </div>
 
+                      {dbOverlapAnalysis.duplicateRows.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverlapPreviewOnlyChanged(dbOverlapAnalysis.changedOverlapCount > 0);
+                            setShowOverlapPreviewModal(true);
+                          }}
+                          className="h-[30px] px-2.5 rounded-lg bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                        >
+                          <GitCompare className="w-3.5 h-3.5 text-amber-700" />
+                          <span>Xem bảng Trước → Sau ({dbOverlapAnalysis.duplicateRows.length})</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] pt-1">
                       <label
-                        className={`flex items-start gap-2.5 p-2 rounded-xl border cursor-pointer transition-colors ${
-                          appendDuplicateStrategy === 'insert_all'
-                            ? 'bg-white border-slate-700 ring-1 ring-slate-700/20'
+                        className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer transition-colors ${
+                          replaceModeScope === 'matched'
+                            ? 'bg-white border-[#005325] ring-1 ring-[#005325]/20'
                             : 'bg-white/60 border-amber-200 hover:bg-white'
                         }`}
                       >
                         <input
                           type="radio"
-                          name="appendDuplicateStrategy"
-                          checked={appendDuplicateStrategy === 'insert_all'}
-                          onChange={() => {
-                            setAppendDuplicateStrategy('insert_all');
-                            setFileError(null);
-                          }}
-                          className="mt-0.5 accent-slate-700 cursor-pointer"
+                          name="replaceModeScope"
+                          checked={replaceModeScope === 'matched'}
+                          onChange={() => setReplaceModeScope('matched')}
+                          className="mt-0.5 accent-[#005325] cursor-pointer"
+                        />
+                        <div>
+                          <div className="font-bold text-slate-900">Chỉ đè các dòng trùng (An toàn)</div>
+                          <div className="text-slate-600">Giữ nguyên các dòng khác trên hệ thống không nằm trong file.</div>
+                        </div>
+                      </label>
+
+                      <label
+                        className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer transition-colors ${
+                          replaceModeScope === 'unit'
+                            ? 'bg-white border-rose-500 ring-1 ring-rose-500/20'
+                            : 'bg-white/60 border-amber-200 hover:bg-white'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="replaceModeScope"
+                          checked={replaceModeScope === 'unit'}
+                          onChange={() => setReplaceModeScope('unit')}
+                          className="mt-0.5 accent-rose-600 cursor-pointer"
                         />
                         <div>
                           <div className="font-bold text-slate-900">
-                            Vẫn chèn tất cả {validRowCount} dòng (đợt bổ sung tách biệt)
+                            Đồng bộ toàn danh sách đơn vị theo file
+                            {dbOverlapAnalysis.unitAbsentCount > 0 && (
+                              <span className="ml-1 text-rose-700 font-semibold">
+                                (gỡ {dbOverlapAnalysis.unitAbsentCount} dòng vắng mặt)
+                              </span>
+                            )}
                           </div>
-                          <div className="text-[11px] text-slate-600">
-                            Chỉ dùng nếu đây là một đợt công tác khác trong cùng kỳ (VD: coi thi đợt 2) và cần cộng thêm vào người cũ.
-                          </div>
+                          <div className="text-slate-600">Dùng khi muốn xóa bớt người thừa bằng cách loại khỏi file rồi import lại.</div>
                         </div>
                       </label>
                     </div>
                   </div>
+                )}
+
+                {/* THÔNG BÁO & TÙY CHỌN KHI Ở CHẾ ĐỘ NHẬP BỔ SUNG */}
+                {file && !importResult && localAppendMode && dbOverlapAnalysis.duplicateRows.length > 0 && (
+                  dbOverlapAnalysis.changedOverlapCount === 0 ? (
+                    <div className="rounded-2xl border border-emerald-300 bg-emerald-50/75 p-3.5 space-y-2 animate-fadeIn">
+                      <div className="flex items-start justify-between gap-2.5 flex-wrap">
+                        <div className="flex items-start gap-2.5 flex-1">
+                          <CheckCircle2 className="w-4 h-4 text-[#005325] shrink-0 mt-0.5" />
+                          <div className="text-[12px] text-slate-900 leading-relaxed flex-1">
+                            <div className="font-bold">
+                              Phát hiện {dbOverlapAnalysis.duplicateRows.length} dòng cũ giống hệt hệ thống (không thay đổi) &amp;{' '}
+                              <span className="text-[#005325]">{dbOverlapAnalysis.newRows.length} dòng mới</span>
+                            </div>
+                            <div className="text-[11.5px] text-slate-700 mt-0.5">
+                              {dbOverlapAnalysis.newRows.length > 0 ? (
+                                <>
+                                  Hệ thống tự động giữ nguyên {dbOverlapAnalysis.duplicateRows.length} dòng cũ và{' '}
+                                  <b className="text-[#005325]">chỉ import {dbOverlapAnalysis.newRows.length} dòng mới</b>.
+                                </>
+                              ) : (
+                                <>Toàn bộ các dòng trong file đã tồn tại và giống hệt dữ liệu trên hệ thống (0 dòng mới).</>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverlapPreviewOnlyChanged(false);
+                            setShowOverlapPreviewModal(true);
+                          }}
+                          className="h-[28px] px-2.5 rounded-lg bg-white hover:bg-emerald-100 text-[#005325] border border-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        >
+                          <GitCompare className="w-3.5 h-3.5" />
+                          <span>Xem {dbOverlapAnalysis.duplicateRows.length} dòng trùng</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-3.5 space-y-2.5 animate-fadeIn">
+                      <div className="flex items-start justify-between gap-2.5 flex-wrap">
+                        <div className="flex items-start gap-2.5 flex-1 min-w-[260px]">
+                          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                          <div className="text-[12px] text-amber-950 leading-relaxed flex-1">
+                            <div className="font-bold flex flex-wrap items-center gap-1.5">
+                              <span>
+                                Phát hiện {dbOverlapAnalysis.changedOverlapCount} dòng dữ liệu cũ có thay đổi so với hệ thống!
+                              </span>
+                              {dbOverlapAnalysis.lockedOverlapCount > 0 && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[10.5px] font-bold">
+                                  {dbOverlapAnalysis.lockedOverlapCount} dòng đã duyệt (khóa)
+                                </span>
+                              )}
+                              {dbOverlapAnalysis.newRows.length > 0 && (
+                                <span className="text-[#005325]">
+                                  ({dbOverlapAnalysis.newRows.length} dòng mới)
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-amber-800 mt-0.5">
+                              Dữ liệu cũ của giảng viên trong file khác với số liệu đang lưu trên hệ thống. Vui lòng chọn <b>Giữ dữ liệu cũ</b> hay <b>Đè lên luôn</b>:
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverlapPreviewOnlyChanged(true);
+                            setShowOverlapPreviewModal(true);
+                          }}
+                          className="h-[30px] px-2.5 rounded-lg bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                        >
+                          <GitCompare className="w-3.5 h-3.5 text-amber-700" />
+                          <span>Xem toàn bộ thay đổi Trước → Sau ({dbOverlapAnalysis.changedOverlapCount})</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-1.5 text-[11.5px]">
+                        <label
+                          className={`flex items-start gap-2.5 p-2 rounded-xl border cursor-pointer transition-colors ${
+                            appendDuplicateStrategy === 'skip_existing'
+                              ? 'bg-white border-[#005325] ring-1 ring-[#005325]/25'
+                              : 'bg-white/60 border-amber-200 hover:bg-white'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="appendDuplicateStrategy"
+                            checked={appendDuplicateStrategy === 'skip_existing'}
+                            onChange={() => {
+                              setAppendDuplicateStrategy('skip_existing');
+                              setFileError(null);
+                            }}
+                            className="mt-0.5 accent-[#005325] cursor-pointer"
+                          />
+                          <div>
+                            <div className="font-bold text-slate-900">
+                              Giữ dữ liệu cũ — Chỉ import {dbOverlapAnalysis.newRows.length} dòng mới
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-[#005325] text-[10px] font-bold">
+                                Mặc định
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              Giữ nguyên toàn bộ {dbOverlapAnalysis.duplicateRows.length} dòng cũ đang có trên hệ thống (bỏ qua thay đổi), chỉ nạp thêm {dbOverlapAnalysis.newRows.length} dòng mới.
+                            </div>
+                          </div>
+                        </label>
+
+                        <label
+                          className={`flex items-start gap-2.5 p-2 rounded-xl border cursor-pointer transition-colors ${
+                            appendDuplicateStrategy === 'upsert_existing'
+                              ? 'bg-white border-blue-600 ring-1 ring-blue-600/20'
+                              : 'bg-white/60 border-amber-200 hover:bg-white'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="appendDuplicateStrategy"
+                            checked={appendDuplicateStrategy === 'upsert_existing'}
+                            onChange={() => {
+                              setAppendDuplicateStrategy('upsert_existing');
+                              setFileError(null);
+                            }}
+                            className="mt-0.5 accent-blue-600 cursor-pointer"
+                          />
+                          <div>
+                            <div className="font-bold text-slate-900">
+                              Đè lên luôn ({dbOverlapAnalysis.changedOverlapCount} dòng thay đổi) + Thêm {dbOverlapAnalysis.newRows.length} dòng mới
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              Lấy số liệu mới trong file đè lên {dbOverlapAnalysis.changedOverlapCount} dòng cũ bị thay đổi, thêm {dbOverlapAnalysis.newRows.length} dòng mới và ghi chi tiết Trước → Sau vào Nhật ký.
+                            </div>
+                          </div>
+                        </label>
+
+                        <label
+                          className={`flex items-start gap-2.5 p-2 rounded-xl border cursor-pointer transition-colors ${
+                            appendDuplicateStrategy === 'insert_all'
+                              ? 'bg-white border-slate-700 ring-1 ring-slate-700/20'
+                              : 'bg-white/60 border-amber-200 hover:bg-white'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="appendDuplicateStrategy"
+                            checked={appendDuplicateStrategy === 'insert_all'}
+                            onChange={() => {
+                              setAppendDuplicateStrategy('insert_all');
+                              setFileError(null);
+                            }}
+                            className="mt-0.5 accent-slate-700 cursor-pointer"
+                          />
+                          <div>
+                            <div className="font-bold text-slate-900">
+                              Chèn tất cả {validRowCount} dòng thành đợt bổ sung tách biệt
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              Giữ nguyên dữ liệu cũ và cộng thêm một đợt mới hoàn toàn (dành cho đợt công tác phát sinh riêng trong cùng kỳ).
+                            </div>
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+                  )
                 )}
 
                 {/* KHUNG THÔNG BÁO KẾT QUẢ & DÒNG SAI + CHÚ THÍCH */}
@@ -2156,9 +2847,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                       const errList = importResult ? importResult.errors : otherDutyErrors;
                       const warnList = importResult
                         ? importResult.warnings
-                        : localAppendMode
-                        ? [...otherDutyWarnings, ...dbOverlapAnalysis.overlapWarnings]
-                        : otherDutyWarnings;
+                        : [...otherDutyWarnings, ...dbOverlapAnalysis.overlapWarnings];
                       const combinedRows = [
                         ...errList.map((e) => ({ ...e, kind: 'error' as const })),
                         ...warnList.map((w) => ({ ...w, kind: 'warning' as const })),
@@ -2644,6 +3333,191 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
               >
                 <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>Xác nhận & Import ngay</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BẢNG XEM ĐẦY ĐỦ DÒNG TRÙNG & THAY ĐỔI TRƯỚC → SAU */}
+      {isOtherDutyMode && showOverlapPreviewModal && (
+        <div
+          className="fixed inset-0 z-[140] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
+          onClick={() => setShowOverlapPreviewModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-5xl max-h-[88vh] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-[15px] font-bold text-slate-900">
+                  Bảng đối chiếu dữ liệu trùng (Hệ thống → File mới)
+                </h3>
+                <p className="text-[12px] text-slate-500 mt-0.5">
+                  Tổng {dbOverlapAnalysis.duplicateRows.length} dòng trùng ·{' '}
+                  <span className="font-semibold text-amber-700">
+                    {dbOverlapAnalysis.changedOverlapCount} dòng có thay đổi
+                  </span>{' '}
+                  ·{' '}
+                  <span className="font-semibold text-[#005325]">
+                    {dbOverlapAnalysis.newRows.length} dòng mới
+                  </span>
+                  {dbOverlapAnalysis.lockedOverlapCount > 0 && (
+                    <span className="ml-1.5 text-slate-700 font-semibold">
+                      · {dbOverlapAnalysis.lockedOverlapCount} dòng đã duyệt (khóa bảo vệ)
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 text-[12px] font-medium text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={overlapPreviewOnlyChanged}
+                    onChange={(e) => setOverlapPreviewOnlyChanged(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[#005325] cursor-pointer"
+                  />
+                  <span>Chỉ hiện dòng có thay đổi</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowOverlapPreviewModal(false)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200 cursor-pointer"
+                  title="Đóng"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto">
+              {(() => {
+                const visibleRows = overlapPreviewOnlyChanged
+                  ? dbOverlapAnalysis.duplicateRows.filter((d) => d.isChanged || d.isLocked)
+                  : dbOverlapAnalysis.duplicateRows;
+                return (
+                  <table className="w-full border-collapse text-left text-[12px]">
+                    <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-slate-700 font-bold">
+                      <tr>
+                        <th className="py-2.5 px-2.5 text-center border-r border-slate-200 w-12">Dòng</th>
+                        <th className="py-2.5 px-3 text-center border-r border-slate-200 w-28">Mã GV</th>
+                        <th className="py-2.5 px-3 border-r border-slate-200 min-w-[150px]">Họ tên</th>
+                        <th className="py-2.5 px-3 border-r border-slate-200 min-w-[140px]">Đơn vị</th>
+                        <th className="py-2.5 px-2.5 text-center border-r border-slate-200 w-32">Trạng thái</th>
+                        <th className="py-2.5 px-3 border-r border-slate-200 min-w-[130px]">Trường thay đổi</th>
+                        <th className="py-2.5 px-3 border-r border-slate-200 min-w-[150px]">Hệ thống (Trước)</th>
+                        <th className="py-2.5 px-3 min-w-[150px]">File mới (Sau)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {visibleRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="py-10 text-center text-slate-500">
+                            Không có dòng thay đổi nào giữa file và dữ liệu đang lưu.
+                          </td>
+                        </tr>
+                      ) : (
+                        visibleRows.map((entry, idx) => {
+                          const meta = entry.item.otherDutyMeta;
+                          const diffs =
+                            entry.diffs.length > 0
+                              ? entry.diffs
+                              : [
+                                  {
+                                    label: 'Số lượng',
+                                    before: String(meta?.soLuong ?? 0),
+                                    after: String(meta?.soLuong ?? 0),
+                                  },
+                                ];
+                          const badge = entry.isLocked ? (
+                            <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full bg-slate-200 text-slate-800 text-[11px] font-semibold">
+                              Đã duyệt (Khóa)
+                            </span>
+                          ) : entry.isChanged ? (
+                            <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold">
+                              Có thay đổi
+                            </span>
+                          ) : (
+                            <span className="keep-btn-text inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">
+                              Giống hệ thống
+                            </span>
+                          );
+
+                          return diffs.map((f, fIdx) => (
+                            <tr key={`${idx}-${fIdx}`} className="hover:bg-slate-50">
+                              {fIdx === 0 && (
+                                <>
+                                  <td
+                                    rowSpan={diffs.length}
+                                    className="py-2 px-2.5 text-center font-mono text-slate-500 border-r border-slate-100 align-top"
+                                  >
+                                    #{entry.item.rowNum}
+                                  </td>
+                                  <td
+                                    rowSpan={diffs.length}
+                                    className="py-2 px-3 text-center font-mono font-semibold text-slate-800 border-r border-slate-100 align-top whitespace-nowrap"
+                                  >
+                                    {meta?.maGV || '—'}
+                                  </td>
+                                  <td
+                                    rowSpan={diffs.length}
+                                    className="py-2 px-3 font-medium text-slate-900 border-r border-slate-100 align-top whitespace-nowrap"
+                                  >
+                                    {meta?.hoTen || '—'}
+                                  </td>
+                                  <td
+                                    rowSpan={diffs.length}
+                                    className="py-2 px-3 text-slate-700 border-r border-slate-100 align-top whitespace-nowrap"
+                                  >
+                                    {meta?.donVi || entry.existing.khoaBoMon || '—'}
+                                  </td>
+                                  <td
+                                    rowSpan={diffs.length}
+                                    className="py-2 px-2.5 text-center border-r border-slate-100 align-top whitespace-nowrap"
+                                  >
+                                    {badge}
+                                  </td>
+                                </>
+                              )}
+                              <td className="py-1.5 px-3 font-semibold text-slate-700 border-r border-slate-100 whitespace-nowrap">
+                                {f.label}
+                              </td>
+                              <td
+                                className={`py-1.5 px-3 border-r border-slate-100 ${
+                                  entry.isChanged ? 'text-rose-700 bg-rose-50/40' : 'text-slate-600'
+                                }`}
+                              >
+                                <span className={entry.isChanged && !entry.isLocked ? 'line-through decoration-rose-400/80' : ''}>
+                                  {f.before}
+                                </span>
+                              </td>
+                              <td
+                                className={`py-1.5 px-3 ${
+                                  entry.isChanged
+                                    ? 'font-semibold text-emerald-800 bg-emerald-50/40'
+                                    : 'text-slate-600'
+                                }`}
+                              >
+                                {f.after}
+                              </td>
+                            </tr>
+                          ));
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowOverlapPreviewModal(false)}
+                className="h-[34px] px-4 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-semibold cursor-pointer transition-colors"
+              >
+                Đóng bảng đối chiếu
               </button>
             </div>
           </div>

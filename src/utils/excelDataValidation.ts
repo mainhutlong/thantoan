@@ -28,6 +28,17 @@ export interface SheetEditableRange {
   colIndices: number[]; // 0-based column indices allowed to edit when sheet protection is active
 }
 
+export interface SheetFreezePane {
+  sheetIndex: number; // 1-based sheet index
+  ySplit: number;     // Số hàng cố định phía trên (VD: 9 để giữ từ dòng 1..9)
+  xSplit?: number;    // Số cột cố định bên trái (VD: 4 để giữ từ cột A..D)
+}
+
+export interface WorkbookDefinedName {
+  name: string;
+  formula: string;
+}
+
 const decodeCellCoord = (cellRef: string): { col: number; row: number } | null => {
   const m = /^([A-Z]+)(\d+)$/.exec(cellRef);
   if (!m) return null;
@@ -60,14 +71,31 @@ export const injectDataValidationsIntoXlsx = (
   rawXlsxBytes: Uint8Array,
   validations: SheetDataValidation[],
   conditionalFormats: SheetConditionalFormat[] = [],
-  editableRanges: SheetEditableRange[] = []
+  editableRanges: SheetEditableRange[] = [],
+  freezePanes: SheetFreezePane[] = [],
+  definedNames: WorkbookDefinedName[] = []
 ): Uint8Array => {
   const files = unzipSync(rawXlsxBytes);
 
-  // Bật tự động tính công thức khi mở Excel
+  // Bật tự động tính công thức khi mở Excel & chèn Named Ranges (cần cho dropdown cross-sheet mọi bản Excel)
   const workbookXmlPath = 'xl/workbook.xml';
   if (files[workbookXmlPath]) {
     let wbXml = strFromU8(files[workbookXmlPath]);
+    if (definedNames.length > 0) {
+      const dnTags = definedNames
+        .map(
+          (dn) =>
+            `<definedName name="${escapeXmlAttr(dn.name)}">${escapeXmlText(dn.formula)}</definedName>`
+        )
+        .join('');
+      if (/<definedNames\b[^>]*>[\s\S]*?<\/definedNames>/.test(wbXml)) {
+        wbXml = wbXml.replace(/<\/definedNames>/, `${dnTags}</definedNames>`);
+      } else if (wbXml.includes('<calcPr')) {
+        wbXml = wbXml.replace('<calcPr', `<definedNames>${dnTags}</definedNames><calcPr`);
+      } else {
+        wbXml = wbXml.replace('</workbook>', `<definedNames>${dnTags}</definedNames></workbook>`);
+      }
+    }
     if (!wbXml.includes('<calcPr')) {
       wbXml = wbXml.replace('</workbook>', '<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>');
     } else if (!wbXml.includes('fullCalcOnLoad=')) {
@@ -223,6 +251,32 @@ export const injectDataValidationsIntoXlsx = (
     if (!sheetBytes) return;
 
     let xml = strFromU8(sheetBytes);
+
+    const freezeCfg = freezePanes.find((f) => f.sheetIndex === sheetIdx);
+    if (freezeCfg && (freezeCfg.ySplit > 0 || (freezeCfg.xSplit || 0) > 0)) {
+      const xSplit = freezeCfg.xSplit || 0;
+      const ySplit = freezeCfg.ySplit || 0;
+      const colLetters = (idx: number): string => {
+        let s = '';
+        let n = idx;
+        while (n >= 0) {
+          s = String.fromCharCode((n % 26) + 65) + s;
+          n = Math.floor(n / 26) - 1;
+        }
+        return s;
+      };
+      const topLeftCell = `${colLetters(xSplit)}${ySplit + 1}`;
+      const activePane = xSplit > 0 && ySplit > 0 ? 'bottomRight' : ySplit > 0 ? 'bottomLeft' : 'topRight';
+      const paneXml = `<pane${xSplit > 0 ? ` xSplit="${xSplit}"` : ''}${ySplit > 0 ? ` ySplit="${ySplit}"` : ''} topLeftCell="${topLeftCell}" activePane="${activePane}" state="frozen"/>`;
+      xml = xml.replace(/<pane\b[^>]*\/?>/g, '');
+      if (/<sheetView\b[^>]*\/>/.test(xml)) {
+        xml = xml.replace(/<sheetView\b([^>]*?)\/>/, `<sheetView$1>${paneXml}</sheetView>`);
+      } else if (/<sheetView\b[^>]*>/.test(xml)) {
+        xml = xml.replace(/(<sheetView\b[^>]*>)/, `$1${paneXml}`);
+      } else if (xml.includes('<sheetData')) {
+        xml = xml.replace('<sheetData', `<sheetViews><sheetView workbookViewId="0">${paneXml}</sheetView></sheetViews><sheetData`);
+      }
+    }
 
     // 1. Mở khóa các ô nhập liệu được phép chỉnh sửa (nếu có)
     const sheetEditRanges = editBySheet.get(sheetIdx) || [];
