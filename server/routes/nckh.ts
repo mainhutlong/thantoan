@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
+import { requireAuthPermission } from '../middleware/auth.js';
 
 const router = Router();
+const nckhWriteGuard = requireAuthPermission(['gg_them_moi', 'gg_import_excel', 'gg_sua', 'gg_xoa']);
 
 /**
  * GET /api/nckh
@@ -129,7 +131,7 @@ router.get('/de-tai', async (req, res) => {
  * POST /api/nckh/bai-bao
  * Thêm mới một bài báo khoa học (kèm minh chứng)
  */
-router.post('/bai-bao', async (req, res) => {
+router.post('/bai-bao', nckhWriteGuard, async (req, res) => {
   try {
     const {
       dot_id = 1,
@@ -189,7 +191,7 @@ router.post('/bai-bao', async (req, res) => {
  * POST /api/nckh/seminar
  * Thêm mới một Seminar / Hội thảo
  */
-router.post('/seminar', async (req, res) => {
+router.post('/seminar', nckhWriteGuard, async (req, res) => {
   try {
     const {
       dot_id = 1,
@@ -248,7 +250,7 @@ router.post('/seminar', async (req, res) => {
  * POST /api/nckh/de-tai
  * Thêm mới một Đề tài NCKH
  */
-router.post('/de-tai', async (req, res) => {
+router.post('/de-tai', nckhWriteGuard, async (req, res) => {
   try {
     const {
       dot_id = 1,
@@ -309,7 +311,7 @@ router.post('/de-tai', async (req, res) => {
  * POST /api/nckh/batch-import
  * Import hàng loạt danh sách bản ghi NCKH từ Excel
  */
-router.post('/batch-import', async (req, res) => {
+router.post('/batch-import', nckhWriteGuard, async (req, res) => {
   const connection = await pool.getConnection();
   try {
     const { dot_id = 1, records = [], nckh_tab } = req.body;
@@ -388,7 +390,7 @@ router.post('/batch-import', async (req, res) => {
  * DELETE /api/nckh/clear
  * Xóa sạch toàn bộ dữ liệu 3 bảng NCKH để chuẩn bị import mới
  */
-router.delete('/clear', async (req, res) => {
+router.delete('/clear', nckhWriteGuard, async (req, res) => {
   const connection = await pool.getConnection();
   try {
     const { category } = req.query;
@@ -418,32 +420,10 @@ router.delete('/clear', async (req, res) => {
 });
 
 /**
- * DELETE /api/nckh/:category/:id
- * Xóa một bản ghi theo danh mục
- */
-router.delete('/:category/:id', async (req, res) => {
-  try {
-    const { category, id } = req.params;
-    let table = '';
-    if (category === 'bai_bao' || category === 'bai-bao') table = 'nckh_bai_bao';
-    else if (category === 'seminar') table = 'nckh_seminar';
-    else if (category === 'de_tai' || category === 'de-tai') table = 'nckh_de_tai';
-    else {
-      return res.status(400).json({ success: false, message: 'Danh mục không hợp lệ (chọn bai_bao, seminar, de_tai)' });
-    }
-
-    await pool.query(`DELETE FROM ${table} WHERE id = ?`, [id]);
-    res.json({ success: true, message: `Đã xóa bản ghi ${id} trong ${table}` });
-  } catch (err: any) {
-    res.status(500).json({ success: false, message: err.message });
-  }
-});
-
-/**
  * DELETE /api/nckh/lecturer/:maGV
- * Xóa dữ liệu NCKH của một giảng viên (hỗ trợ xóa theo từng phân mục qua query ?category=bai_bao|seminar|de_tai)
+ * Xóa dữ liệu NCKH của một giảng viên (khai báo trước /:category/:id để tránh trùng route)
  */
-router.delete('/lecturer/:maGV', async (req, res) => {
+router.delete('/lecturer/:maGV', nckhWriteGuard, async (req, res) => {
   try {
     const { maGV } = req.params;
     const { category } = req.query;
@@ -466,6 +446,35 @@ router.delete('/lecturer/:maGV', async (req, res) => {
     await pool.query('DELETE FROM nckh_de_tai WHERE ma_giang_vien = ?', [maGV]);
     res.json({ success: true, message: `Đã xóa toàn bộ dữ liệu NCKH của giảng viên ${maGV}` });
   } catch (err: any) {
+    if (err?.code === 'ER_NO_SUCH_TABLE') {
+      return res.status(503).json({
+        success: false,
+        code: 'NCKH_TABLES_NOT_READY',
+        message: 'Các bảng NCKH chưa được khởi tạo trong CSDL (cần chạy scripts/migrate_new_tables.ts khi tích hợp module NCKH).',
+      });
+    }
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * DELETE /api/nckh/:category/:id
+ * Xóa một bản ghi theo danh mục
+ */
+router.delete('/:category/:id', nckhWriteGuard, async (req, res) => {
+  try {
+    const { category, id } = req.params;
+    let table = '';
+    if (category === 'bai_bao' || category === 'bai-bao') table = 'nckh_bai_bao';
+    else if (category === 'seminar') table = 'nckh_seminar';
+    else if (category === 'de_tai' || category === 'de-tai') table = 'nckh_de_tai';
+    else {
+      return res.status(400).json({ success: false, message: 'Danh mục không hợp lệ (chọn bai_bao, seminar, de_tai)' });
+    }
+
+    await pool.query(`DELETE FROM ${table} WHERE id = ?`, [id]);
+    res.json({ success: true, message: `Đã xóa bản ghi ${id} trong ${table}` });
+  } catch (err: any) {
     res.status(500).json({ success: false, message: err.message });
   }
 });
@@ -474,7 +483,7 @@ router.delete('/lecturer/:maGV', async (req, res) => {
  * POST /api/nckh/save-lecturer
  * Lưu/cập nhật danh sách bản ghi NCKH của một giảng viên (từ ResearchScheduleReport)
  */
-router.post('/save-lecturer', async (req, res) => {
+router.post('/save-lecturer', nckhWriteGuard, async (req, res) => {
   const connection = await pool.getConnection();
   try {
     const { dot_id = 1, ma_giang_vien, records = [] } = req.body;

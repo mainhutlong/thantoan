@@ -26,7 +26,7 @@ import {
   INITIAL_JOB_DUTIES,
   JobDutyItem,
 } from '../data/jobDutyCatalog';
-import { EffectiveUserScope, matchesOtherDutyAccountScope } from '../utils/rolePermissions';
+import { EffectiveUserScope, hasPermission, matchesOtherDutyAccountScope } from '../utils/rolePermissions';
 import {
   findOrganizationUnit,
   normalizeOrgString,
@@ -350,6 +350,66 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
   const canDeleteUploaded = !scope.isGiangVien && periodStatus !== 'locked';
   const isPeriodLocked = periodStatus === 'locked';
 
+  const canDutyAction = (
+    dutyOrCode: JobDutyItem | string | undefined,
+    action: 'view' | 'template' | 'import' | 'edit' | 'delete' | 'export'
+  ): boolean => {
+    const code =
+      typeof dutyOrCode === 'string'
+        ? dutyOrCode.trim().toUpperCase()
+        : String(dutyOrCode?.maCV || '').trim().toUpperCase();
+    const dutyObj = typeof dutyOrCode === 'object' ? dutyOrCode : dutyMap.get(code);
+    const unit = dutyObj?.donViQuanLy;
+
+    if (unit === 'khao_thi' || ['RDTL', 'RDTN', 'CTHK', 'CTHK_SDH', 'CBHK'].includes(code)) {
+      const map = {
+        view: 'ctk_kt_xem_ds',
+        template: 'ctk_kt_them_moi',
+        import: 'ctk_kt_import',
+        edit: 'ctk_kt_sua',
+        delete: 'ctk_kt_xoa',
+        export: 'ctk_kt_export',
+      };
+      return hasPermission(scope, map[action]);
+    }
+    if (unit === 'tuyen_sinh' || code === 'CTTS') {
+      const map = {
+        view: 'ctk_ts_xem_ds',
+        template: 'ctk_ts_them_moi',
+        import: 'ctk_ts_import',
+        edit: 'ctk_ts_sua',
+        delete: 'ctk_ts_xoa',
+        export: 'ctk_ts_export',
+      };
+      return hasPermission(scope, map[action]);
+    }
+    if (code === 'CVHT' || unit === 'ctsv') {
+      const map = {
+        view: 'ctk_cvht_xem_ds',
+        template: 'ctk_cvht_them_moi',
+        import: 'ctk_cvht_import',
+        edit: 'ctk_cvht_sua',
+        delete: 'ctk_cvht_xoa',
+        export: 'ctk_cvht_export',
+      };
+      return hasPermission(scope, map[action]);
+    }
+    const map = {
+      view: 'ctk_cm_xem_ds',
+      template: 'ctk_cm_tai_mau',
+      import: 'ctk_cm_import',
+      edit: 'ctk_cm_sua',
+      delete: 'ctk_cm_xoa',
+      export: 'ctk_cm_export',
+    };
+    return hasPermission(scope, map[action]);
+  };
+
+  const canViewDutyLogs = hasPermission(scope, 'ctk_nk_xem');
+  const canRestoreTrashPerm = hasPermission(scope, 'ctk_nk_khoi_phuc');
+  const canRollbackLogs = hasPermission(scope, 'ctk_nk_hoan_tac');
+  const canPurgeTrashPerm = scope.isSuperAdmin && hasPermission(scope, 'ctk_nk_xoa_vinh_vien');
+
   useEffect(() => {
     if (mode !== 'mau_import') {
       setPreviewDuty(null);
@@ -381,10 +441,36 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     }
   };
 
+  const getAuthHeaders = (includeJson = true): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    if (includeJson) headers['Content-Type'] = 'application/json';
+    let token = '';
+    let storedUser: any = null;
+    try {
+      token = localStorage.getItem('tdu_token') || '';
+      const rawUser = localStorage.getItem('tdu_auth_user');
+      if (rawUser) storedUser = JSON.parse(rawUser);
+    } catch {}
+    if (token && !token.startsWith('quick-sso-') && !token.startsWith('token-')) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const actorEmail = (currentAccount?.email || storedUser?.email || '').trim();
+    const actorMaGV = (currentAccount?.maGV || storedUser?.maNhanSu || '').trim();
+    if (actorEmail) headers['X-Actor-Email'] = actorEmail;
+    if (actorMaGV) headers['X-Actor-MaGV'] = actorMaGV;
+    return headers;
+  };
+
   const fetchTrashItems = async () => {
+    if (scope.isGiangVien) {
+      setTrashItems([]);
+      return;
+    }
     setIsLoadingTrash(true);
     try {
-      const res = await fetch('/api/other-duties/trash');
+      const res = await fetch('/api/other-duties/trash', {
+        headers: getAuthHeaders(false),
+      });
       const json = await res.json();
       if (json?.success && Array.isArray(json.data)) {
         setTrashItems(json.data);
@@ -1228,7 +1314,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
       };
       const res = await fetch(`/api/other-duties/${encodeURIComponent(editingRecord.id)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => ({}));
@@ -1553,7 +1639,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
       if (dbIds.length > 0) {
         const res = await fetch('/api/other-duties/delete-records', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders(true),
           body: JSON.stringify({
             recordIds: dbIds,
             actor_ma_gv: currentAccount?.maGV,
@@ -1618,6 +1704,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
         `/api/other-duties/import-log/${log.id}?deleter=${deleter}&actor_ma_gv=${actorCode}&actor_email=${actorEmail}&actor_unit=${actorUnit}`,
         {
           method: 'DELETE',
+          headers: getAuthHeaders(false),
         }
       );
       const json = await res.json().catch(() => ({}));
@@ -1636,6 +1723,87 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     }
   };
 
+  const executeRestoreWithConflictHandling = async (
+    payloadBase: Record<string, any>
+  ): Promise<{ ok: boolean; json?: any }> => {
+    const res = await fetch('/api/other-duties/restore', {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({
+        ...payloadBase,
+        conflictStrategy: 'block',
+        actor_ma_gv: currentAccount?.maGV,
+        actor_name: currentAccount?.fullName,
+        actor_email: currentAccount?.email,
+        actor_unit: currentAccount?.departmentName,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 409 && json?.code === 'RESTORE_CONFLICT' && Array.isArray(json.conflicts)) {
+      const conflicts = json.conflicts as Array<{
+        maGV: string;
+        hoTen: string;
+        maCV: string;
+        trashSoLuong: number;
+        activeSoLuong: number;
+        activeApproved?: boolean;
+      }>;
+      const preview = conflicts
+        .slice(0, 3)
+        .map(
+          (c) =>
+            `${c.maGV} (${stripAcademicTitle(c.hoTen)} · ${c.maCV}: Đang có SL ${c.activeSoLuong} ↔ Thùng rác SL ${c.trashSoLuong}${
+              c.activeApproved ? ' [Đã duyệt]' : ''
+            })`
+        )
+        .join('; ');
+      const suffix = conflicts.length > 3 ? ` và ${conflicts.length - 3} dòng khác` : '';
+
+      if ((json.approvedConflictCount || 0) > 0) {
+        showNotice(
+          `Không thể khôi phục đè vì có ${json.approvedConflictCount} dòng trùng đang hiệu lực đã duyệt thanh toán (DA_DUYET): ${preview}${suffix}.`
+        );
+        return { ok: false, json };
+      }
+
+      const replaceOk = await confirmDelete({
+        title: `Phát hiện ${conflicts.length} dòng trùng khi khôi phục`,
+        targetName: `${preview}${suffix}`,
+        targetType: 'Cảnh báo trùng dữ liệu đang hiệu lực',
+        message: `Trên hệ thống đang có ${conflicts.length} bản ghi trùng (Mã GV, Mã CV, Đơn vị) với dữ liệu sắp khôi phục. Nếu khôi phục thẳng sẽ tạo dòng trùng lặp. Bạn có muốn chuyển các dòng hiện tại vào Thùng rác rồi khôi phục bản cũ đè lên không?`,
+        dangerNotice: 'Chỉ đè các dòng trùng chưa duyệt; thao tác được ghi nhận đầy đủ trong Nhật ký hệ thống.',
+        confirmText: 'Khôi phục & Đè dòng trùng',
+        cancelText: 'Hủy bỏ',
+      });
+      if (!replaceOk) return { ok: false, json };
+
+      const retryRes = await fetch('/api/other-duties/restore', {
+        method: 'POST',
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          ...payloadBase,
+          conflictStrategy: 'replace_active',
+          actor_ma_gv: currentAccount?.maGV,
+          actor_name: currentAccount?.fullName,
+          actor_email: currentAccount?.email,
+          actor_unit: currentAccount?.departmentName,
+        }),
+      });
+      const retryJson = await retryRes.json().catch(() => ({}));
+      if (!retryRes.ok || !retryJson.success) {
+        showNotice(retryJson.message || 'Không thể khôi phục dữ liệu.');
+        return { ok: false, json: retryJson };
+      }
+      return { ok: true, json: retryJson };
+    }
+
+    if (!res.ok || !json.success) {
+      showNotice(json.message || 'Không thể khôi phục dữ liệu.');
+      return { ok: false, json };
+    }
+    return { ok: true, json };
+  };
+
   const handleRestoreFromLog = async (log: UploadLogEntry) => {
     if (!canDeleteUploaded || (log.restorableCount || 0) <= 0 || isRestoring) return;
     const ok = await confirmDelete({
@@ -1643,7 +1811,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
       targetName: `${log.tenFile} (${log.restorableCount} dòng)`,
       targetType: `Nhật ký mã ${log.maCV}`,
       message: `Bạn có chắc chắn muốn khôi phục ${log.restorableCount} dòng dữ liệu đã xóa này trở lại hệ thống không?`,
-      dangerNotice: 'Dữ liệu khôi phục sẽ xuất hiện lại ngay trong bảng kê và cộng lại vào tổng giờ QC.',
+      dangerNotice: 'Hệ thống sẽ tự kiểm tra trùng khóa với dữ liệu đang hiệu lực trước khi khôi phục.',
       confirmText: 'Xác nhận khôi phục',
       cancelText: 'Hủy bỏ',
     });
@@ -1651,23 +1819,9 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
 
     setIsRestoring(true);
     try {
-      const res = await fetch('/api/other-duties/restore', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          logId: log.id,
-          actor_ma_gv: currentAccount?.maGV,
-          actor_name: currentAccount?.fullName,
-          actor_email: currentAccount?.email,
-          actor_unit: currentAccount?.departmentName,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        showNotice(json.message || 'Không thể khôi phục dữ liệu.');
-        return;
-      }
-      showNotice(json.message || `Đã khôi phục ${json.restored ?? 0} bản ghi.`);
+      const result = await executeRestoreWithConflictHandling({ logId: log.id });
+      if (!result.ok) return;
+      showNotice(result.json?.message || `Đã khôi phục ${result.json?.restored ?? 0} bản ghi.`);
       await onRefreshOtherDuties?.();
       await fetchUploadLogs();
       await fetchTrashItems();
@@ -1695,7 +1849,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     try {
       const res = await fetch(`/api/other-duties/rollback-log/${log.id}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           actor_ma_gv: currentAccount?.maGV,
           actor_name: currentAccount?.fullName,
@@ -1726,7 +1880,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
       targetName: `${idsToRestore.length} bản ghi đã chọn`,
       targetType: 'Thùng rác Công tác khác',
       message: `Bạn có chắc chắn muốn khôi phục ${idsToRestore.length} bản ghi này trở lại bảng dữ liệu đang hiệu lực không?`,
-      dangerNotice: 'Dữ liệu sau khi khôi phục sẽ được tính lại vào tổng giờ quy chuẩn của kỳ.',
+      dangerNotice: 'Hệ thống sẽ tự kiểm tra trùng khóa trước khi khôi phục để tránh phát sinh dòng trùng.',
       confirmText: 'Xác nhận khôi phục',
       cancelText: 'Hủy bỏ',
     });
@@ -1734,23 +1888,9 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
 
     setIsRestoring(true);
     try {
-      const res = await fetch('/api/other-duties/restore', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recordIds: idsToRestore,
-          actor_ma_gv: currentAccount?.maGV,
-          actor_name: currentAccount?.fullName,
-          actor_email: currentAccount?.email,
-          actor_unit: currentAccount?.departmentName,
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        showNotice(json.message || 'Không thể khôi phục dữ liệu.');
-        return;
-      }
-      showNotice(json.message || `Đã khôi phục ${json.restored ?? 0} bản ghi.`);
+      const result = await executeRestoreWithConflictHandling({ recordIds: idsToRestore });
+      if (!result.ok) return;
+      showNotice(result.json?.message || `Đã khôi phục ${result.json?.restored ?? 0} bản ghi.`);
       setSelectedTrashIds((prev) => prev.filter((id) => !idsToRestore.includes(id)));
       await onRefreshOtherDuties?.();
       await fetchUploadLogs();
@@ -1765,12 +1905,12 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
   const handlePurgeTrashRecords = async (idsToPurge: number[]) => {
     if (!scope.isSuperAdmin || idsToPurge.length === 0 || isDeleting) return;
     const ok = await confirmDelete({
-      title: 'Xác nhận xóa vĩnh viễn khỏi Thùng rác',
+      title: 'Xác nhận lưu trữ & dọn khỏi Thùng rác',
       targetName: `${idsToPurge.length} bản ghi trong Thùng rác`,
-      targetType: 'Xóa vĩnh viễn (Admin)',
-      message: `Bạn có chắc chắn muốn xóa vĩnh viễn ${idsToPurge.length} bản ghi này khỏi CSDL MySQL không?`,
-      dangerNotice: 'CẢNH BÁO: Dữ liệu xóa vĩnh viễn sẽ không thể khôi phục lại từ Thùng rác.',
-      confirmText: 'Xóa vĩnh viễn',
+      targetType: 'Lưu trữ lạnh Archive (Super Admin)',
+      message: `Bạn có chắc chắn muốn chuyển ${idsToPurge.length} bản ghi này sang Kho lưu trữ lạnh (Archive) và dọn khỏi Thùng rác đang hiển thị không?`,
+      dangerNotice: 'Bản sao lưu trữ vẫn được giữ trong bảng Archive & ghi Nhật ký. Hệ thống tự chặn nếu kỳ thanh toán đã khóa hoặc bản ghi từng được duyệt (DA_DUYET).',
+      confirmText: 'Lưu trữ & Dọn Thùng rác',
       cancelText: 'Hủy bỏ',
     });
     if (!ok) return;
@@ -1779,19 +1919,26 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
     try {
       const res = await fetch('/api/other-duties/purge-trash', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recordIds: idsToPurge }),
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          recordIds: idsToPurge,
+          actor_ma_gv: currentAccount?.maGV,
+          actor_name: currentAccount?.fullName,
+          actor_email: currentAccount?.email,
+          actor_unit: currentAccount?.departmentName,
+        }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        showNotice(json.message || 'Không thể xóa vĩnh viễn.');
+        showNotice(json.message || 'Không thể lưu trữ & dọn Thùng rác.');
         return;
       }
-      showNotice(json.message || `Đã xóa vĩnh viễn ${json.purged ?? 0} bản ghi.`);
+      showNotice(json.message || `Đã lưu trữ & dọn ${json.purged ?? 0} bản ghi.`);
       setSelectedTrashIds((prev) => prev.filter((id) => !idsToPurge.includes(id)));
+      await fetchUploadLogs();
       await fetchTrashItems();
     } catch {
-      showNotice('Chưa kết nối được API khi xóa vĩnh viễn.');
+      showNotice('Chưa kết nối được API khi dọn Thùng rác.');
     } finally {
       setIsDeleting(false);
     }
@@ -2064,7 +2211,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                   </td>
                   <td className="py-2.5 px-3 text-center whitespace-nowrap align-top">
                     <div className="inline-flex items-center justify-center gap-1.5 flex-wrap">
-                      {canDeleteUploaded && log.canRollback && !log.isRolledBack && (
+                      {canDeleteUploaded && canRollbackLogs && log.canRollback && !log.isRolledBack && (
                         <button
                           type="button"
                           disabled={isRestoring}
@@ -2076,7 +2223,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                           <span className="keep-btn-text">Hoàn tác</span>
                         </button>
                       )}
-                      {canDeleteUploaded && (log.restorableCount || 0) > 0 && (
+                      {canDeleteUploaded && canRestoreTrashPerm && (log.restorableCount || 0) > 0 && (
                         <button
                           type="button"
                           disabled={isRestoring}
@@ -2128,7 +2275,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                           <span className="keep-btn-text">Xuất Excel</span>
                         </button>
                       )}
-                      {canDeleteUploaded && log.activeCount > 0 && !isAdjustmentRow && (
+                      {canDeleteUploaded && canDutyAction(String(log.maCV || '').split(',')[0], 'delete') && log.activeCount > 0 && !isAdjustmentRow && (
                         <button
                           type="button"
                           disabled={isDeleting}
@@ -2858,7 +3005,7 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                                 <input
                                   type="checkbox"
                                   checked={isChecked}
-                                  disabled={isApproved}
+                                  disabled={isApproved || !canDutyAction(code, 'delete')}
                                   onChange={(e) => {
                                     setSelectedUploadedIds((prev) =>
                                       e.target.checked
@@ -2918,12 +3065,14 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                                 <div className="inline-flex items-center justify-center gap-1">
                                   <button
                                     type="button"
-                                    disabled={isApproved}
+                                    disabled={isApproved || !canDutyAction(code, 'edit')}
                                     onClick={() => openEditRecordModal(r)}
                                     className="keep-btn inline-flex items-center justify-center w-[28px] h-[28px] rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 hover:border-amber-300 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                                     title={
                                       isApproved
                                         ? 'Bản ghi đã duyệt thanh toán, không thể sửa'
+                                        : !canDutyAction(code, 'edit')
+                                        ? 'Vai trò hiện tại không có quyền sửa dòng này'
                                         : 'Sửa dòng này'
                                     }
                                   >
@@ -2931,12 +3080,14 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={isApproved || isDeleting}
+                                    disabled={isApproved || isDeleting || !canDutyAction(code, 'delete')}
                                     onClick={() => handleDeleteSingleUploadedRow(r)}
                                     className="keep-btn inline-flex items-center justify-center w-[28px] h-[28px] rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                                     title={
                                       isApproved
                                         ? 'Bản ghi đã duyệt thanh toán, không thể xóa'
+                                        : !canDutyAction(code, 'delete')
+                                        ? 'Vai trò hiện tại không có quyền xóa dòng này'
                                         : 'Xóa dòng này'
                                     }
                                   >
@@ -3533,33 +3684,48 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
                               </button>
                               <button
                                 type="button"
-                                disabled={exportingCode === duty.maCV}
+                                disabled={exportingCode === duty.maCV || !canDutyAction(duty, 'template')}
                                 onClick={() => handleExportRowTemplate(duty)}
-                                className="keep-btn inline-flex items-center justify-center gap-1.5 h-[30px] px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 hover:border-amber-300 text-[12px] font-medium cursor-pointer transition-colors disabled:opacity-60 shrink-0"
-                                title={`Tải file Excel mẫu cho ${duty.tenCV} (${duty.maCV})`}
+                                className="keep-btn inline-flex items-center justify-center gap-1.5 h-[30px] px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 hover:border-amber-300 text-[12px] font-medium cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                                title={
+                                  !canDutyAction(duty, 'template')
+                                    ? 'Vai trò hiện tại không có quyền tải mẫu cho công việc này'
+                                    : `Tải file Excel mẫu cho ${duty.tenCV} (${duty.maCV})`
+                                }
                               >
                                 <Download className="w-3.5 h-3.5 text-amber-600" />
                                 <span className="keep-btn-text">{exportingCode === duty.maCV ? 'Đang tải...' : 'Tải mẫu'}</span>
                               </button>
                               <button
                                 type="button"
-                                disabled={isPeriodLocked}
+                                disabled={isPeriodLocked || !canDutyAction(duty, 'import')}
                                 onClick={() => onOpenImportForDuty(duty)}
                                 className="keep-btn inline-flex items-center justify-center gap-1.5 h-[30px] px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-[#005325] border border-emerald-200 hover:border-emerald-300 text-[12px] font-semibold cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
-                                title={isPeriodLocked ? 'Kỳ thanh toán đã khóa' : `Import Excel cho ${duty.tenCV} (${duty.maCV})`}
+                                title={
+                                  isPeriodLocked
+                                    ? 'Kỳ thanh toán đã khóa'
+                                    : !canDutyAction(duty, 'import')
+                                    ? 'Vai trò hiện tại không có quyền Import cho công việc này'
+                                    : `Import Excel cho ${duty.tenCV} (${duty.maCV})`
+                                }
                               >
                                 <Upload className="w-3.5 h-3.5" />
                                 <span className="keep-btn-text">Import</span>
                               </button>
                               <button
                                 type="button"
+                                disabled={!canViewDutyLogs}
                                 onClick={() => {
                                   setSelectedLogEntry(null);
                                   setLogDuty(duty);
                                   fetchUploadLogs();
                                 }}
-                                className="keep-btn inline-flex items-center justify-center gap-1.5 h-[30px] px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 text-[12px] font-medium cursor-pointer transition-colors shrink-0"
-                                title={`Xem nhật ký upload của ${duty.tenCV} (${duty.maCV})`}
+                                className="keep-btn inline-flex items-center justify-center gap-1.5 h-[30px] px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 hover:border-rose-300 text-[12px] font-medium cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                                title={
+                                  !canViewDutyLogs
+                                    ? 'Vai trò hiện tại không có quyền xem nhật ký Công tác khác'
+                                    : `Xem nhật ký upload của ${duty.tenCV} (${duty.maCV})`
+                                }
                               >
                                 <History className="w-3.5 h-3.5 text-rose-600" />
                                 <span className="keep-btn-text">Nhật ký</span>
@@ -3724,16 +3890,18 @@ export const OtherDutiesWorkspace: React.FC<OtherDutiesWorkspaceProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               {auditSubTab === 'trash' && canDeleteUploaded && selectedTrashIds.length > 0 && (
                 <>
-                  <button
-                    type="button"
-                    disabled={isRestoring}
-                    onClick={() => handleRestoreTrashRecords(selectedTrashIds)}
-                    className="h-[34px] px-3.5 rounded-lg bg-[#005325] hover:bg-[#00421e] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Khôi phục ({selectedTrashIds.length})</span>
-                  </button>
-                  {scope.isSuperAdmin && (
+                  {canRestoreTrashPerm && (
+                    <button
+                      type="button"
+                      disabled={isRestoring}
+                      onClick={() => handleRestoreTrashRecords(selectedTrashIds)}
+                      className="h-[34px] px-3.5 rounded-lg bg-[#005325] hover:bg-[#00421e] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Khôi phục ({selectedTrashIds.length})</span>
+                    </button>
+                  )}
+                  {canPurgeTrashPerm && (
                     <button
                       type="button"
                       disabled={isDeleting}

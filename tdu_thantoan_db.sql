@@ -1,9 +1,9 @@
 /*M!999999\- enable the sandbox mode */ 
--- MariaDB dump 10.19  Distrib 10.11.19-MariaDB, for Win64 (AMD64)
+-- MariaDB dump 10.19-12.2.2-MariaDB, for Win64 (AMD64)
 --
 -- Host: localhost    Database: tdu_thantoan_db
 -- ------------------------------------------------------
--- Server version	10.11.19-MariaDB
+-- Server version	10.4.32-MariaDB
 
 /*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
 /*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
@@ -14,15 +14,7 @@
 /*!40014 SET @OLD_UNIQUE_CHECKS=@@UNIQUE_CHECKS, UNIQUE_CHECKS=0 */;
 /*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;
 /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
-/*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
-
---
--- Current Database: `tdu_thantoan_db`
---
-
-CREATE DATABASE /*!32312 IF NOT EXISTS*/ `tdu_thantoan_db` /*!40100 DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci */;
-
-USE `tdu_thantoan_db`;
+/*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */;
 
 --
 -- Table structure for table `dm_cong_tac_khac`
@@ -57,6 +49,7 @@ CREATE TABLE `dm_cong_tac_khac` (
 -- Dumping data for table `dm_cong_tac_khac`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `dm_cong_tac_khac` WRITE;
 /*!40000 ALTER TABLE `dm_cong_tac_khac` DISABLE KEYS */;
 INSERT INTO `dm_cong_tac_khac` VALUES
@@ -88,6 +81,8 @@ INSERT INTO `dm_cong_tac_khac` VALUES
 (38,26,'CVHT','CVHT','Cố vấn học tập (Loại A/B, Sĩ số lớp, Số học kỳ)','CO_VAN_HOC_TAP','Cố vấn học tập','Định mức (A:30-45 / B:20-35) × Số HK / 3',0.0000,'CVHT_FORMULA','ctsv',120000.00,'Khoa chuyên môn / CTSV','active','STT 26-34 (04/TTGG) - Tính động theo thuật toán Cố vấn học tập (tối đa 3 lớp/GV)','2026-12-06 14:57:28');
 /*!40000 ALTER TABLE `dm_cong_tac_khac` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `don_vi`
@@ -112,6 +107,7 @@ CREATE TABLE `don_vi` (
 -- Dumping data for table `don_vi`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `don_vi` WRITE;
 /*!40000 ALTER TABLE `don_vi` DISABLE KEYS */;
 INSERT INTO `don_vi` VALUES
@@ -143,6 +139,8 @@ INSERT INTO `don_vi` VALUES
 (26,'VPD','Văn phòng Đảng','PHONG_BAN',1,'2026-11-18 08:23:24');
 /*!40000 ALTER TABLE `don_vi` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `dot_thanh_toan`
@@ -171,19 +169,22 @@ CREATE TABLE `dot_thanh_toan` (
   UNIQUE KEY `idx_ma_dot` (`ma_dot`),
   KEY `fk_dot_nguoi_khoa` (`nguoi_khoa_so_id`),
   CONSTRAINT `fk_dot_nguoi_khoa` FOREIGN KEY (`nguoi_khoa_so_id`) REFERENCES `nguoi_dung` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Danh mục Đợt thanh toán thù lao toàn trường theo từng kỳ/năm học';
+) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Danh mục Đợt thanh toán thù lao toàn trường theo từng kỳ/năm học';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Dumping data for table `dot_thanh_toan`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `dot_thanh_toan` WRITE;
 /*!40000 ALTER TABLE `dot_thanh_toan` DISABLE KEYS */;
 INSERT INTO `dot_thanh_toan` VALUES
 (1,'DOT1_2026_2027_HK1','Thanh toán Giờ giảng & Thù lao Đợt 1 - Học kỳ 1 (2026 - 2027)','2026 - 2027','Học kỳ 1','DOT_1','DANG_DOI_SOAT','2026-09-01','2027-01-31',NULL,NULL,0.00,'Đợt kê khai và quyết toán thù lao HK1 toàn trường','2026-11-19 07:40:03','2026-11-19 07:40:03');
 /*!40000 ALTER TABLE `dot_thanh_toan` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `lich_su_import_file`
@@ -196,16 +197,26 @@ CREATE TABLE `lich_su_import_file` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `dot_id` int(11) NOT NULL COMMENT 'FK gắn với đợt thanh toán cụ thể',
   `phan_he` enum('GIO_GIANG','CONG_TAC_KHAC') NOT NULL COMMENT 'Phân hệ import dữ liệu',
+  `ma_cong_viec` varchar(100) DEFAULT NULL,
+  `loai_hanh_dong` varchar(30) DEFAULT 'UPLOAD',
   `ten_file_goc` varchar(255) NOT NULL COMMENT 'Tên file Excel gốc khi tải lên',
   `duong_dan_file` varchar(500) DEFAULT NULL COMMENT 'Nơi lưu file gốc đính kèm trên máy chủ',
   `so_dong_hop_le` int(11) DEFAULT 0 COMMENT 'Số dòng import thành công',
   `so_dong_loi` int(11) DEFAULT 0 COMMENT 'Số dòng phát hiện lỗi',
   `tong_gio_qc` decimal(10,2) DEFAULT 0.00 COMMENT 'Tổng số giờ quy đổi từ file nộp',
   `nguoi_import_id` bigint(20) NOT NULL COMMENT 'Tài khoản người thực hiện import (nguoi_dung.id)',
+  `ma_nguoi_thuc_hien` varchar(50) DEFAULT NULL,
+  `ten_nguoi_thuc_hien` varchar(150) DEFAULT NULL,
+  `email_nguoi_thuc_hien` varchar(150) DEFAULT NULL,
+  `don_vi_thuc_hien` varchar(150) DEFAULT NULL,
   `don_vi_id` int(11) DEFAULT NULL COMMENT 'Đơn vị nộp file (don_vi.id)',
   `thoi_gian_import` timestamp NOT NULL DEFAULT current_timestamp(),
   `ip_address` varchar(50) DEFAULT NULL,
-  `ghi_chu` varchar(255) DEFAULT NULL,
+  `ghi_chu` varchar(500) DEFAULT NULL,
+  `chi_tiet_json` longtext DEFAULT NULL,
+  `thay_doi_json` longtext DEFAULT NULL,
+  `hoan_tac_json` longtext DEFAULT NULL,
+  `da_hoan_tac` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `fk_import_dot` (`dot_id`),
   KEY `fk_import_nguoi` (`nguoi_import_id`),
@@ -213,22 +224,31 @@ CREATE TABLE `lich_su_import_file` (
   CONSTRAINT `fk_import_don_vi` FOREIGN KEY (`don_vi_id`) REFERENCES `don_vi` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_import_dot` FOREIGN KEY (`dot_id`) REFERENCES `dot_thanh_toan` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_import_nguoi` FOREIGN KEY (`nguoi_import_id`) REFERENCES `nguoi_dung` (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=9 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Nhật ký lưu vết trách nhiệm nộp và import dữ liệu Excel';
+) ENGINE=InnoDB AUTO_INCREMENT=41 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Nhật ký lưu vết trách nhiệm nộp và import dữ liệu Excel';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Dumping data for table `lich_su_import_file`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `lich_su_import_file` WRITE;
 /*!40000 ALTER TABLE `lich_su_import_file` DISABLE KEYS */;
 INSERT INTO `lich_su_import_file` VALUES
-(4,1,'CONG_TAC_KHAC','Import_tuyen_sinh.xlsx',NULL,10,0,92.50,1,1,'2026-12-04 09:29:18',NULL,'Phân hệ: tuyen_sinh (tong_quat)'),
-(5,1,'CONG_TAC_KHAC','Import_khao_thi.xlsx',NULL,40,0,188.41,224,22,'2026-12-04 09:42:49',NULL,'Phân hệ: khao_thi (tong_quat)'),
-(6,1,'CONG_TAC_KHAC','Import_co_van_hoc_tap.xlsx',NULL,9,0,211.66,197,18,'2026-12-04 09:45:32',NULL,'Phân hệ: co_van_hoc_tap (tong_quat)'),
-(7,1,'CONG_TAC_KHAC','Import_co_van_hoc_tap.xlsx',NULL,9,0,211.66,197,18,'2026-12-04 09:45:57',NULL,'Phân hệ: co_van_hoc_tap (tong_quat)');
+(4,1,'CONG_TAC_KHAC',NULL,'UPLOAD','Import_tuyen_sinh.xlsx',NULL,10,0,92.50,1,NULL,NULL,NULL,NULL,1,'2026-12-04 09:29:18',NULL,'Phân hệ: tuyen_sinh (tong_quat)',NULL,NULL,NULL,0),
+(5,1,'CONG_TAC_KHAC',NULL,'UPLOAD','Import_khao_thi.xlsx',NULL,40,0,188.41,224,NULL,NULL,NULL,NULL,22,'2026-12-04 09:42:49',NULL,'Phân hệ: khao_thi (tong_quat)',NULL,NULL,NULL,0),
+(6,1,'CONG_TAC_KHAC',NULL,'UPLOAD','Import_co_van_hoc_tap.xlsx',NULL,9,0,211.66,197,NULL,NULL,NULL,NULL,18,'2026-12-04 09:45:32',NULL,'Phân hệ: co_van_hoc_tap (tong_quat)',NULL,NULL,NULL,0),
+(7,1,'CONG_TAC_KHAC',NULL,'UPLOAD','Import_co_van_hoc_tap.xlsx',NULL,9,0,211.66,197,NULL,NULL,NULL,NULL,18,'2026-12-04 09:45:57',NULL,'Phân hệ: co_van_hoc_tap (tong_quat)',NULL,NULL,NULL,0),
+(9,1,'CONG_TAC_KHAC','HDTT','UPLOAD','Mau_Import_HDTT_TDU_2026_2027.xlsx',NULL,16,0,152.00,1,'01079001','Lư Văn Điền','lvdien@tdu.edu.vn',NULL,1,'2026-12-08 03:26:13',NULL,'Upload file Mau_Import_HDTT_TDU_2026_2027.xlsx (16 bản ghi · 152 giờ QC)','[{\"maGV\":\"01062004\",\"hoTen\":\"Đỗ Chí Tâm\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":5,\"soTinChi\":0,\"tongTietQC\":10,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062024\",\"hoTen\":\"Lã Hồng Hải\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":5,\"soTinChi\":0,\"tongTietQC\":10,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062020\",\"hoTen\":\"Nguyễn Chí Cường\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":2,\"soTinChi\":0,\"tongTietQC\":4,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062006\",\"hoTen\":\"Nguyễn Vĩnh Thành\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":4,\"soTinChi\":0,\"tongTietQC\":8,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062009\",\"hoTen\":\"Trần Đức Thưởng\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":5,\"soTinChi\":0,\"tongTietQC\":10,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062038\",\"hoTen\":\"Bùi Xuân Tùng\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":6,\"soTinChi\":0,\"tongTietQC\":12,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062032\",\"hoTen\":\"Nguyễn Minh Hiếu\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":7,\"soTinChi\":0,\"tongTietQC\":14,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062035\",\"hoTen\":\"Lâm Tấn Phương\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":9,\"soTinChi\":0,\"tongTietQC\":18,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062011\",\"hoTen\":\"Đỗ Trần Như Vân\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":2,\"soTinChi\":0,\"tongTietQC\":4,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062005\",\"hoTen\":\"Nguyễn Văn Thành\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":4,\"soTinChi\":0,\"tongTietQC\":8,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062076\",\"hoTen\":\"Nguyễn Phượng Kiều\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":2,\"soTinChi\":0,\"tongTietQC\":4,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062034\",\"hoTen\":\"Trịnh Quang Minh\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":1,\"soTinChi\":0,\"tongTietQC\":2,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062033\",\"hoTen\":\"Ngô Thị Lan\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":5,\"soTinChi\":0,\"tongTietQC\":10,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062088\",\"hoTen\":\"Phan Quốc Toàn\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":6,\"soTinChi\":0,\"tongTietQC\":12,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062015\",\"hoTen\":\"Đặng Kim Sản\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":6,\"soTinChi\":0,\"tongTietQC\":12,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"},{\"maGV\":\"01062039\",\"hoTen\":\"Phan Thanh Tuyền\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":7,\"soTinChi\":0,\"tongTietQC\":14,\"dotThanhToan\":\"Học kỳ 1 2026 - 2027\",\"ghiChu\":\"STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa\"}]',NULL,NULL,0),
+(10,1,'CONG_TAC_KHAC','QPTN','UPLOAD','Mau_Import_QPTN_TDU_2026_2027.xlsx',NULL,11,0,2200.00,1,NULL,NULL,NULL,NULL,1,'2026-12-08 03:36:54',NULL,'Upload file Mau_Import_QPTN_TDU_2026_2027.xlsx (11 bản ghi · 2200 giờ QC)','[{\"maGV\":\"01062004\",\"hoTen\":\"Đỗ Chí Tâm\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":3,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":120,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062024\",\"hoTen\":\"Lã Hồng Hải\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":4,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":160,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062020\",\"hoTen\":\"Nguyễn Chí Cường\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":1,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":40,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062006\",\"hoTen\":\"Nguyễn Vĩnh Thành\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":23,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":920,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062009\",\"hoTen\":\"Trần Đức Thưởng\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":4,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":160,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062038\",\"hoTen\":\"Bùi Xuân Tùng\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":5,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":200,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062032\",\"hoTen\":\"Nguyễn Minh Hiếu\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":1,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":40,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062035\",\"hoTen\":\"Lâm Tấn Phương\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":2,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":80,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062099\",\"hoTen\":\"Lê Tấn Mỹ\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":3,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":120,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062005\",\"hoTen\":\"Nguyễn Văn Thành\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":4,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":160,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"},{\"maGV\":\"01062033\",\"hoTen\":\"Ngô Thị Lan\",\"donVi\":\"Khoa Kỹ thuật - Công nghệ\",\"maCV\":\"QPTN\",\"tenCV\":\"Quản lý phòng thí nghiệm\",\"soLuong\":5,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":200,\"ghiChu\":\"STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm\"}]',NULL,NULL,0),
+(17,1,'CONG_TAC_KHAC','HDTT','UPLOAD','__test1.xlsx',NULL,2,0,10.00,1,'01079001','Lư Văn Điền','lvdien@tdu.edu.vn','Hội đồng cố vấn',1,'2026-12-09 01:56:06',NULL,'Ghi đè dữ liệu trùng (Thêm mới 2 dòng) từ __test1.xlsx','[{\"maGV\":\"__TEST1\",\"hoTen\":\"Test 1\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":2,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":4,\"dotThanhToan\":\"Học kỳ 1 2026-2027\"},{\"maGV\":\"__TEST2\",\"hoTen\":\"Test 2\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":3,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":6,\"dotThanhToan\":\"Học kỳ 1 2026-2027\"}]','[{\"action\":\"added\",\"maGV\":\"__TEST1\",\"hoTen\":\"Test 1\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"fields\":[{\"label\":\"Số lượng\",\"before\":\"—\",\"after\":\"2\"},{\"label\":\"Giờ QC\",\"before\":\"—\",\"after\":\"4\"}]},{\"action\":\"added\",\"maGV\":\"__TEST2\",\"hoTen\":\"Test 2\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"fields\":[{\"label\":\"Số lượng\",\"before\":\"—\",\"after\":\"3\"},{\"label\":\"Giờ QC\",\"before\":\"—\",\"after\":\"6\"}]}]',NULL,0),
+(18,1,'CONG_TAC_KHAC','HDTT','REIMPORT_UPDATE','__test2.xlsx',NULL,2,0,12.00,1,'01079001','Lư Văn Điền','lvdien@tdu.edu.vn','Hội đồng cố vấn',1,'2026-12-09 01:56:06',NULL,'Ghi đè dữ liệu trùng (Ghi đè 1 dòng, Thêm mới 1 dòng) từ __test2.xlsx','[{\"maGV\":\"__TEST1\",\"hoTen\":\"Test 1\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":5,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":10,\"dotThanhToan\":\"Học kỳ 1 2026-2027\"},{\"maGV\":\"__TEST3\",\"hoTen\":\"Test 3\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":1,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":2,\"dotThanhToan\":\"Học kỳ 1 2026-2027\"}]','[{\"action\":\"updated\",\"maGV\":\"__TEST1\",\"hoTen\":\"Test 1\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"fields\":[{\"label\":\"Số lượng\",\"before\":\"2\",\"after\":\"5\"},{\"label\":\"Giờ QC\",\"before\":\"4\",\"after\":\"10\"}]},{\"action\":\"added\",\"maGV\":\"__TEST3\",\"hoTen\":\"Test 3\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"fields\":[{\"label\":\"Số lượng\",\"before\":\"—\",\"after\":\"1\"},{\"label\":\"Giờ QC\",\"before\":\"—\",\"after\":\"2\"}]}]',NULL,0),
+(19,1,'CONG_TAC_KHAC','HDTT','UPLOAD','__test3.xlsx',NULL,2,0,12.00,1,'01079001','Lư Văn Điền','lvdien@tdu.edu.vn','Hội đồng cố vấn',1,'2026-12-09 01:56:06',NULL,'Nhập bổ sung 2 dòng mới (bỏ qua 2 dòng đã có) từ __test3.xlsx','[{\"maGV\":\"__TEST4\",\"hoTen\":\"Test 4\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":4,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":8,\"dotThanhToan\":\"Học kỳ 1 2026-2027\"},{\"maGV\":\"__TEST5\",\"hoTen\":\"Test 5\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":2,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":4,\"dotThanhToan\":\"Học kỳ 1 2026-2027\"}]','[{\"action\":\"added\",\"maGV\":\"__TEST4\",\"hoTen\":\"Test 4\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"fields\":[{\"label\":\"Số lượng\",\"before\":\"—\",\"after\":\"4\"},{\"label\":\"Giờ QC\",\"before\":\"—\",\"after\":\"8\"}]},{\"action\":\"added\",\"maGV\":\"__TEST5\",\"hoTen\":\"Test 5\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"fields\":[{\"label\":\"Số lượng\",\"before\":\"—\",\"after\":\"2\"},{\"label\":\"Giờ QC\",\"before\":\"—\",\"after\":\"4\"}]}]',NULL,0),
+(20,1,'CONG_TAC_KHAC','HDTT','REIMPORT_UPDATE','__test4.xlsx',NULL,2,0,16.00,1,'01079001','Lư Văn Điền','lvdien@tdu.edu.vn','Hội đồng cố vấn',1,'2026-12-09 01:56:06',NULL,'Bổ sung & cập nhật (Cập nhật 1 dòng, Thêm mới 1 dòng) từ __test4.xlsx','[{\"maGV\":\"__TEST2\",\"hoTen\":\"Test 2\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":7,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":14,\"dotThanhToan\":\"Học kỳ 1 2026-2027\"},{\"maGV\":\"__TEST6\",\"hoTen\":\"Test 6\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"tenCV\":\"Hướng dẫn thực tập\",\"soLuong\":1,\"soTinChi\":0,\"soHocKyCVHT\":1,\"tongTietQC\":2,\"dotThanhToan\":\"Học kỳ 1 2026-2027\"}]','[{\"action\":\"updated\",\"maGV\":\"__TEST2\",\"hoTen\":\"Test 2\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"fields\":[{\"label\":\"Số lượng\",\"before\":\"3\",\"after\":\"7\"},{\"label\":\"Giờ QC\",\"before\":\"6\",\"after\":\"14\"}]},{\"action\":\"added\",\"maGV\":\"__TEST6\",\"hoTen\":\"Test 6\",\"donVi\":\"Khoa CNTT\",\"maCV\":\"HDTT\",\"fields\":[{\"label\":\"Số lượng\",\"before\":\"—\",\"after\":\"1\"},{\"label\":\"Giờ QC\",\"before\":\"—\",\"after\":\"2\"}]}]',NULL,0);
 /*!40000 ALTER TABLE `lich_su_import_file` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `nguoi_dung`
@@ -241,7 +261,7 @@ CREATE TABLE `nguoi_dung` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
   `ma_nhan_su` varchar(50) NOT NULL COMMENT 'VD: TDU00128',
   `ho_ten` varchar(150) NOT NULL,
-  `email` varchar(150) NOT NULL COMMENT 'Email trường cấp, vd: mnlong@tdu.edu.vn',
+  `email` varchar(150) DEFAULT NULL,
   `sso_provider` enum('GOOGLE','MICROSOFT','LOCAL') DEFAULT 'GOOGLE' COMMENT 'Nhà cung cấp SSO',
   `sso_uid` varchar(255) DEFAULT NULL COMMENT 'Mã định danh duy nhất (sub/id) từ Google/Microsoft',
   `avatar_url` varchar(500) DEFAULT NULL,
@@ -274,13 +294,14 @@ CREATE TABLE `nguoi_dung` (
   KEY `idx_ma_nhan_su` (`ma_nhan_su`),
   KEY `idx_sso_uid` (`sso_uid`),
   CONSTRAINT `nguoi_dung_ibfk_1` FOREIGN KEY (`don_vi_id`) REFERENCES `don_vi` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB AUTO_INCREMENT=247 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=259 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Dumping data for table `nguoi_dung`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `nguoi_dung` WRITE;
 /*!40000 ALTER TABLE `nguoi_dung` DISABLE KEYS */;
 INSERT INTO `nguoi_dung` VALUES
@@ -443,7 +464,7 @@ INSERT INTO `nguoi_dung` VALUES
 (157,'01068026','Chu Mạnh Lành','cmlanh@tdu.edu.vn','GOOGLE',NULL,NULL,'Tài xế',14,'Nam','02/01/1984','','Khác','Khác',2018,'','',NULL,'04/01/2022','Không','Không','Không','','','HOAT_DONG',NULL,'2026-11-18 06:22:44','2026-11-18 08:23:28'),
 (158,'01073002','Đặng Hoàng Tuấn','dhtuan@tdu.edu.vn','GOOGLE',NULL,NULL,'Phó trưởng phòng',15,'Nam','10/09/1986','','Thạc sĩ','Hệ thống thông tin',2015,'','',NULL,'06/03/2010','Có','B1','Thạc sĩ Hệ thống thông tin','x','Khoa KT-CN','HOAT_DONG',NULL,'2026-11-18 06:22:44','2026-11-18 08:23:28'),
 (159,'01060054','Lê Vũ Linh','lvlinh@tdu.edu.vn','GOOGLE','117664017520162737816','https://lh3.googleusercontent.com/a/ACg8ocJrMgqcNScr9mDqt3RwiK22ciHI9r-n5lIo4D09ryBIhqH4HQ=s96-c','Giảng viên',15,'Nam','07/10/2000','','Kỹ sư','Công nghệ thông tin',2022,'','',NULL,'15/04/2024','Không','B1','Kỹ sư','','','HOAT_DONG','2026-11-18 15:47:59','2026-11-18 06:22:44','2026-11-18 08:47:59'),
-(160,'01067016','Mai Nhựt Long','mnlong@tdu.edu.vn','GOOGLE','110919289625935573741','https://lh3.googleusercontent.com/a/ACg8ocIJAVw9SIcyZGHbXBsC1G4sh5yYvS1_WMCaRg8GGXznbZSJig=s96-c','Chuyên viên',15,'Nam','24/09/2001','','Kỹ sư','Công nghệ thông tin',2024,'','',NULL,'08/05/2024','Có','B1','Kỹ sư CNTT','','','HOAT_DONG','2026-12-04 15:13:49','2026-11-18 06:22:44','2026-12-04 08:13:49'),
+(160,'01067016','Mai Nhựt Long','mnlong@tdu.edu.vn','GOOGLE','110919289625935573741','https://lh3.googleusercontent.com/a/ACg8ocIJAVw9SIcyZGHbXBsC1G4sh5yYvS1_WMCaRg8GGXznbZSJig=s96-c','Chuyên viên',15,'Nam','24/09/2001','','Kỹ sư','Công nghệ thông tin',2024,'','',NULL,'08/05/2024','Có','B1','Kỹ sư CNTT','','','HOAT_DONG','2026-12-10 10:34:58','2026-11-18 06:22:44','2026-12-10 03:34:58'),
 (161,'01062010','Phạm Thị Cẩm Tú','ptctu@tdu.edu.vn','GOOGLE',NULL,NULL,'Chuyên viên',15,'Nữ','19/05/1986','','Thạc sĩ','Công nghệ thông tin',2008,'','',NULL,'10/06/2009','Đạt','VB2 NNA','KSTH','','','HOAT_DONG',NULL,'2026-11-18 06:22:44','2026-11-18 08:23:28'),
 (162,'01071001','Nguyễn Xuân Tiền','nxtien@tdu.edu.vn','GOOGLE',NULL,NULL,'Trưởng phòng',16,'Nữ','20/03/1980','','Thạc sĩ','Luật kinh tế',2015,'','',NULL,'01/08/2006','Có','B1 AV CN.AV','B','','','HOAT_DONG',NULL,'2026-11-18 06:22:44','2026-11-18 08:23:28'),
 (163,'01071014','Nguyễn Thị Kim An','ntkan@tdu.edu.vn','GOOGLE',NULL,NULL,'Phó Trưởng phòng',16,'Nữ','12/10/1978','','Thạc sĩ','Quản trị kinh doanh',2016,'','',NULL,'04/08/2009','SP AV','SP AV','A','x','Khoa QTKD-DL','HOAT_DONG',NULL,'2026-11-18 06:22:44','2026-11-18 08:23:28'),
@@ -531,6 +552,8 @@ INSERT INTO `nguoi_dung` VALUES
 (245,'01068033','Nguyễn Bá Minh Trí','nbmtri@tdu.edu.vn','GOOGLE',NULL,NULL,'Chuyên viên',26,'Nam','16/03/1984','','Thạc sĩ','Văn hóa học',2022,'','',NULL,'','','C','A','','','HOAT_DONG',NULL,'2026-11-18 06:22:49','2026-11-18 08:23:30');
 /*!40000 ALTER TABLE `nguoi_dung` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `nguoi_dung_vai_tro`
@@ -554,6 +577,7 @@ CREATE TABLE `nguoi_dung_vai_tro` (
 -- Dumping data for table `nguoi_dung_vai_tro`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `nguoi_dung_vai_tro` WRITE;
 /*!40000 ALTER TABLE `nguoi_dung_vai_tro` DISABLE KEYS */;
 INSERT INTO `nguoi_dung_vai_tro` VALUES
@@ -885,6 +909,8 @@ INSERT INTO `nguoi_dung_vai_tro` VALUES
 (245,28,'2026-11-18 09:08:09');
 /*!40000 ALTER TABLE `nguoi_dung_vai_tro` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `nhat_ky_sso`
@@ -895,7 +921,7 @@ DROP TABLE IF EXISTS `nhat_ky_sso`;
 /*!40101 SET character_set_client = utf8mb4 */;
 CREATE TABLE `nhat_ky_sso` (
   `id` bigint(20) NOT NULL AUTO_INCREMENT,
-  `nguoi_dung_id` bigint(20) NOT NULL,
+  `nguoi_dung_id` bigint(20) DEFAULT NULL,
   `email` varchar(150) NOT NULL,
   `ip_address` varchar(50) DEFAULT NULL,
   `user_agent` text DEFAULT NULL,
@@ -905,13 +931,14 @@ CREATE TABLE `nhat_ky_sso` (
   PRIMARY KEY (`id`),
   KEY `nguoi_dung_id` (`nguoi_dung_id`),
   CONSTRAINT `nhat_ky_sso_ibfk_1` FOREIGN KEY (`nguoi_dung_id`) REFERENCES `nguoi_dung` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=33 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=40 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Dumping data for table `nhat_ky_sso`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `nhat_ky_sso` WRITE;
 /*!40000 ALTER TABLE `nhat_ky_sso` DISABLE KEYS */;
 INSERT INTO `nhat_ky_sso` VALUES
@@ -943,9 +970,15 @@ INSERT INTO `nhat_ky_sso` VALUES
 (29,160,'mnlong@tdu.edu.vn',NULL,NULL,'2026-11-20 09:19:02','THANH_CONG',NULL),
 (30,186,'cvdanh@tdu.edu.vn',NULL,NULL,'2026-11-20 09:32:25','THANH_CONG',NULL),
 (31,160,'mnlong@tdu.edu.vn',NULL,NULL,'2026-11-20 09:32:35','THANH_CONG',NULL),
-(32,160,'mnlong@tdu.edu.vn',NULL,NULL,'2026-12-04 08:13:49','THANH_CONG',NULL);
+(32,160,'mnlong@tdu.edu.vn',NULL,NULL,'2026-12-04 08:13:49','THANH_CONG',NULL),
+(35,160,'mnlong@tdu.edu.vn','::1','Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36','2026-12-10 03:30:31','THANH_CONG','Đăng nhập Google SSO thành công'),
+(36,NULL,'ty85@tdu.edu.vn','::1','Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36','2026-12-10 03:30:39','THAT_BAI','Email chưa khớp hồ sơ cán bộ — chờ xác thực Mã nhân sự lần đầu'),
+(38,NULL,'ty85@tdu.edu.vn','::1','Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36','2026-12-10 03:34:49','THAT_BAI','Email Google chưa có trong danh mục người dùng (từ chối tự liên kết)'),
+(39,160,'mnlong@tdu.edu.vn','::1','Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36','2026-12-10 03:34:58','THANH_CONG','Đăng nhập Google SSO thành công');
 /*!40000 ALTER TABLE `nhat_ky_sso` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `quyen_han`
@@ -962,13 +995,14 @@ CREATE TABLE `quyen_han` (
   `nhom_chuc_nang` varchar(150) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `ma_quyen` (`ma_quyen`)
-) ENGINE=InnoDB AUTO_INCREMENT=89 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=99 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Dumping data for table `quyen_han`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `quyen_han` WRITE;
 /*!40000 ALTER TABLE `quyen_han` DISABLE KEYS */;
 INSERT INTO `quyen_han` VALUES
@@ -983,64 +1017,76 @@ INSERT INTO `quyen_han` VALUES
 (9,'gg_export','Xuất dữ liệu bảng kê ra Excel','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
 (10,'gg_khoa_ky','Khóa / Mở khóa kỳ đối soát giờ giảng','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
 (11,'gg_duyet_dinh_chinh','Phê duyệt đề xuất điều chỉnh & Cập nhật Version mới','THANH_TOAN_GIO_GIANG','Kê khai giờ giảng'),
-(33,'ctk_kt_xem_ds','Xem danh sách thù lao coi thi & chấm thi','CONG_TAC_KHAC','Khảo thí'),
-(34,'ctk_kt_them_moi','Thêm mới ca coi thi / chấm thi','CONG_TAC_KHAC','Khảo thí'),
-(35,'ctk_kt_import','Nhập dữ liệu coi thi từ file Excel','CONG_TAC_KHAC','Khảo thí'),
-(36,'ctk_kt_sua','Sửa thông tin ca thi và thù lao','CONG_TAC_KHAC','Khảo thí'),
-(37,'ctk_kt_xoa','Xóa ca thi','CONG_TAC_KHAC','Khảo thí'),
-(38,'ctk_kt_export','Xuất danh sách coi thi ra Excel','CONG_TAC_KHAC','Khảo thí'),
-(39,'ctk_ts_xem_ds','Xem danh sách công tác tư vấn tuyển sinh','CONG_TAC_KHAC','Tuyển sinh'),
-(40,'ctk_ts_them_moi','Thêm mới đợt tư vấn tuyển sinh','CONG_TAC_KHAC','Tuyển sinh'),
-(41,'ctk_ts_import','Nhập dữ liệu tuyển sinh từ Excel','CONG_TAC_KHAC','Tuyển sinh'),
-(42,'ctk_ts_sua','Sửa ngày công và mức hỗ trợ tuyển sinh','CONG_TAC_KHAC','Tuyển sinh'),
-(43,'ctk_ts_xoa','Xóa bản ghi tuyển sinh','CONG_TAC_KHAC','Tuyển sinh'),
-(44,'ctk_ts_export','Xuất báo cáo tuyển sinh ra Excel','CONG_TAC_KHAC','Tuyển sinh'),
-(45,'ctk_cvht_xem_ds','Xem danh sách phụ cấp Cố vấn học tập','CONG_TAC_KHAC','Cố vấn học tập'),
-(46,'ctk_cvht_them_moi','Thêm mới phân công CVHT','CONG_TAC_KHAC','Cố vấn học tập'),
-(47,'ctk_cvht_import','Nhập danh sách CVHT từ Excel','CONG_TAC_KHAC','Cố vấn học tập'),
-(48,'ctk_cvht_sua','Sửa lớp chủ nhiệm và phụ cấp CVHT','CONG_TAC_KHAC','Cố vấn học tập'),
-(49,'ctk_cvht_xoa','Xóa phân công CVHT','CONG_TAC_KHAC','Cố vấn học tập'),
-(50,'ctk_cvht_export','Xuất danh sách CVHT ra Excel','CONG_TAC_KHAC','Cố vấn học tập'),
-(51,'tt_ql_xem_tong_hop','Xem tổng hợp thanh toán toàn trường','THANH_TOAN','Quản lý thanh toán'),
-(52,'tt_ql_khoa_so','Khóa sổ kỳ thanh toán thù lao','THANH_TOAN','Quản lý thanh toán'),
-(53,'tt_ql_mo_khoa','Mở khóa sổ để điều chỉnh bổ sung','THANH_TOAN','Quản lý thanh toán'),
-(54,'tt_ql_xuat_excel','Xuất bảng tổng hợp thanh toán ra Excel','THANH_TOAN','Quản lý thanh toán'),
-(55,'tt_chi_tra_xem_ds','Xem danh sách chi trả tài chính','THANH_TOAN','Chi trả tài chính'),
-(56,'tt_chi_tra_lap_lenh_unc','Lập lệnh Ủy nhiệm chi (UNC) ngân hàng','THANH_TOAN','Chi trả tài chính'),
-(57,'tt_chi_tra_duyet_chi','Phê duyệt trạng thái đã chi trả','THANH_TOAN','Chi trả tài chính'),
-(58,'tt_chi_tra_in_unc','In phiếu Ủy nhiệm chi (UNC)','THANH_TOAN','Chi trả tài chính'),
-(59,'tt_chi_tra_xuat_excel','Xuất danh sách chi trả ra Excel','THANH_TOAN','Chi trả tài chính'),
-(60,'tc_gv_xem_thu_lao','Giảng viên tra cứu thù lao cá nhân (3 tab)','TRA_CUU_PHAN_HOI','Tra cứu cá nhân'),
-(61,'tc_gv_xem_chi_tiet','Xem chi tiết từng môn dạy, lớp, số tiết thực tế','TRA_CUU_PHAN_HOI','Tra cứu cá nhân'),
-(62,'tc_gv_xac_nhan','Giảng viên bấm nút xác nhận số liệu thù lao','TRA_CUU_PHAN_HOI','Tra cứu cá nhân'),
-(63,'tc_gv_in_phieu','In phiếu xác nhận thù lao cá nhân','TRA_CUU_PHAN_HOI','Tra cứu cá nhân'),
-(64,'ph_xem_ds','Xem danh sách ý kiến phản hồi / đính chính của GV','TRA_CUU_PHAN_HOI','Phản hồi'),
-(65,'ph_gui_moi','Gửi phản hồi / khiếu nại số liệu mới','TRA_CUU_PHAN_HOI','Phản hồi'),
-(66,'ph_xu_ly_dinh_chinh','Xử lý, chấp thuận và cập nhật số liệu đính chính','TRA_CUU_PHAN_HOI','Phản hồi'),
-(67,'ph_tu_choi','Từ chối phản hồi kèm lý do giải thích','TRA_CUU_PHAN_HOI','Phản hồi'),
-(68,'bc_th_xem_tong_hop','Xem báo cáo thống kê tổng hợp số giờ & kinh phí','BAO_CAO','Báo cáo tổng hợp'),
-(69,'bc_th_xuat_excel','Xuất báo cáo thống kê ra Excel','BAO_CAO','Báo cáo tổng hợp'),
-(70,'bc_bb_xem_bien_ban','Xem danh sách biên bản nghiệm thu số hóa','BAO_CAO','Biên bản số hóa'),
-(71,'bc_bb_tao_moi','Tạo mới biên bản nghiệm thu số hóa','BAO_CAO','Biên bản số hóa'),
-(72,'bc_bb_ky_so','Ký số / Xác nhận biên bản nghiệm thu','BAO_CAO','Biên bản số hóa'),
-(73,'bc_bb_in_pdf','In biên bản nghiệm thu ra file PDF','BAO_CAO','Biên bản số hóa'),
-(74,'ht_nd_xem_ds','Xem danh sách người dùng hệ thống','HE_THONG','Người dùng'),
-(75,'ht_nd_them_moi','Thêm mới tài khoản người dùng','HE_THONG','Người dùng'),
-(76,'ht_nd_sua','Chỉnh sửa thông tin người dùng','HE_THONG','Người dùng'),
-(77,'ht_nd_khoa_tk','Khóa / Mở khóa tài khoản','HE_THONG','Người dùng'),
-(78,'ht_nd_import','Nhập danh sách người dùng từ Excel','HE_THONG','Người dùng'),
-(79,'ht_nd_export','Xuất danh sách người dùng ra Excel','HE_THONG','Người dùng'),
-(80,'ht_pq_xem_ds','Xem vai trò & ma trận phân quyền','HE_THONG','Vai trò & Phân quyền'),
-(81,'ht_pq_tao_vai_tro','Thêm mới vai trò','HE_THONG','Vai trò & Phân quyền'),
-(82,'ht_pq_gan_quyen','Bật / Tắt quyền hạn chi tiết cho từng vai trò','HE_THONG','Vai trò & Phân quyền'),
-(83,'ht_pq_them_thanh_vien','Gán người dùng vào vai trò','HE_THONG','Vai trò & Phân quyền'),
-(84,'ht_pq_xoa_thanh_vien','Xóa người dùng khỏi vai trò','HE_THONG','Vai trò & Phân quyền'),
-(85,'ht_ch_xem','Xem cấu hình định mức & đơn giá thù lao','HE_THONG','Cấu hình hệ thống'),
-(86,'ht_ch_cap_nhat','Cập nhật định mức thù lao, hệ số lớp và thuế TNCN','HE_THONG','Cấu hình hệ thống'),
-(87,'ht_nk_xem_ds','Xem nhật ký truy cập & thao tác hệ thống','HE_THONG','Nhật ký hệ thống'),
-(88,'ht_nk_export','Xuất nhật ký hệ thống ra Excel','HE_THONG','Nhật ký hệ thống');
+(33,'ctk_kt_xem_ds','Khảo thí - Xem danh sách & tổng quan thù lao coi thi, chấm thi, ra đề','CONG_TAC_KHAC','Khảo thí'),
+(34,'ctk_kt_them_moi','Khảo thí - Tải file Excel mẫu theo mã công việc khảo thí','CONG_TAC_KHAC','Khảo thí'),
+(35,'ctk_kt_import','Khảo thí - Import dữ liệu coi thi, chấm thi, ra đề từ Excel','CONG_TAC_KHAC','Khảo thí'),
+(36,'ctk_kt_sua','Khảo thí - Sửa thông tin số lượng, diễn giải và giờ quy chuẩn','CONG_TAC_KHAC','Khảo thí'),
+(37,'ctk_kt_xoa','Khảo thí - Xóa mềm bản ghi / thu hồi lượt upload khảo thí','CONG_TAC_KHAC','Khảo thí'),
+(38,'ctk_kt_export','Khảo thí - Xuất danh sách & file đối soát khảo thí ra Excel','CONG_TAC_KHAC','Khảo thí'),
+(39,'ctk_ts_xem_ds','Tuyển sinh - Xem danh sách kê khai công tác tuyển sinh','CONG_TAC_KHAC','Tuyển sinh'),
+(40,'ctk_ts_them_moi','Tuyển sinh - Tải mẫu Excel công tác tuyển sinh','CONG_TAC_KHAC','Tuyển sinh'),
+(41,'ctk_ts_import','Tuyển sinh - Import dữ liệu tuyển sinh từ Excel','CONG_TAC_KHAC','Tuyển sinh'),
+(42,'ctk_ts_sua','Tuyển sinh - Sửa số ngày công tác, địa bàn và giờ quy đổi','CONG_TAC_KHAC','Tuyển sinh'),
+(43,'ctk_ts_xoa','Tuyển sinh - Xóa mềm bản ghi tuyển sinh','CONG_TAC_KHAC','Tuyển sinh'),
+(44,'ctk_ts_export','Tuyển sinh - Xuất báo cáo & đối soát tuyển sinh ra Excel','CONG_TAC_KHAC','Tuyển sinh'),
+(45,'ctk_cvht_xem_ds','Cố vấn học tập - Xem danh sách phân công & phụ cấp CVHT','CONG_TAC_KHAC','Cố vấn học tập'),
+(46,'ctk_cvht_them_moi','Cố vấn học tập - Tải mẫu Excel Cố vấn học tập','CONG_TAC_KHAC','Cố vấn học tập'),
+(47,'ctk_cvht_import','Cố vấn học tập - Import danh sách lớp CVHT từ Excel','CONG_TAC_KHAC','Cố vấn học tập'),
+(48,'ctk_cvht_sua','Cố vấn học tập - Sửa lớp chủ nhiệm, xếp loại và sĩ số','CONG_TAC_KHAC','Cố vấn học tập'),
+(49,'ctk_cvht_xoa','Cố vấn học tập - Xóa mềm phân công CVHT','CONG_TAC_KHAC','Cố vấn học tập'),
+(50,'ctk_cvht_export','Cố vấn học tập - Xuất danh sách CVHT ra Excel','CONG_TAC_KHAC','Cố vấn học tập'),
+(51,'tt_ql_xem_tong_hop','Quản lý thanh toán - Xem bảng tổng hợp thanh toán toàn trường','THANH_TOAN','Quản lý thanh toán'),
+(52,'tt_ql_khoa_so','Quản lý thanh toán - Khóa sổ kỳ thanh toán thù lao','THANH_TOAN','Quản lý thanh toán'),
+(53,'tt_ql_mo_khoa','Quản lý thanh toán - Mở khóa sổ để điều chỉnh bổ sung','THANH_TOAN','Quản lý thanh toán'),
+(54,'tt_ql_xuat_excel','Quản lý thanh toán - Xuất bảng tổng hợp thanh toán ra Excel','THANH_TOAN','Quản lý thanh toán'),
+(55,'tt_chi_tra_xem_ds','Chi trả tài chính - Xem danh sách giảng viên đủ điều kiện chi trả','THANH_TOAN','Chi trả tài chính'),
+(56,'tt_chi_tra_lap_lenh_unc','Chi trả tài chính - Lập lệnh Ủy nhiệm chi (UNC) ngân hàng','THANH_TOAN','Chi trả tài chính'),
+(57,'tt_chi_tra_duyet_chi','Chi trả tài chính - Phê duyệt trạng thái đã giải ngân / chi trả','THANH_TOAN','Chi trả tài chính'),
+(58,'tt_chi_tra_in_unc','Chi trả tài chính - In phiếu Ủy nhiệm chi (UNC)','THANH_TOAN','Chi trả tài chính'),
+(59,'tt_chi_tra_xuat_excel','Chi trả tài chính - Xuất danh sách chi trả ngân hàng & Thuế TNCN','THANH_TOAN','Chi trả tài chính'),
+(60,'tc_gv_xem_thu_lao','Giảng viên tra cứu - Xem bảng thống kê thù lao cá nhân','TRA_CUU_PHAN_HOI','Tra cứu cá nhân'),
+(61,'tc_gv_xem_chi_tiet','Giảng viên tra cứu - Xem chi tiết từng môn dạy, lớp, số tiết thực tế','TRA_CUU_PHAN_HOI','Tra cứu cá nhân'),
+(62,'tc_gv_xac_nhan','Giảng viên tra cứu - Xác nhận số liệu thù lao học kỳ','TRA_CUU_PHAN_HOI','Tra cứu cá nhân'),
+(63,'tc_gv_in_phieu','Giảng viên tra cứu - In phiếu xác nhận thù lao cá nhân','TRA_CUU_PHAN_HOI','Tra cứu cá nhân'),
+(64,'ph_xem_ds','Phản hồi - Xem danh sách ý kiến phản hồi / đính chính toàn trường','TRA_CUU_PHAN_HOI','Phản hồi'),
+(65,'ph_gui_moi','Phản hồi - Giảng viên gửi phản hồi / khiếu nại sai lệch số liệu','TRA_CUU_PHAN_HOI','Phản hồi'),
+(66,'ph_xu_ly_dinh_chinh','Phản hồi - Chấp thuận phản hồi & Đề xuất điều chỉnh số liệu','TRA_CUU_PHAN_HOI','Phản hồi'),
+(67,'ph_tu_choi','Phản hồi - Từ chối phản hồi kèm lý do giải trình','TRA_CUU_PHAN_HOI','Phản hồi'),
+(68,'bc_th_xem_tong_hop','Báo cáo tổng hợp - Xem báo cáo thống kê số giờ & kinh phí theo Khoa / Đơn vị','BAO_CAO','Báo cáo tổng hợp'),
+(69,'bc_th_xuat_excel','Báo cáo tổng hợp - Xuất biểu mẫu phụ lục báo cáo ra Excel','BAO_CAO','Báo cáo tổng hợp'),
+(70,'bc_bb_xem_bien_ban','Biên bản nghiệm thu - Xem danh sách biên bản nghiệm thu số hóa','BAO_CAO','Biên bản số hóa'),
+(71,'bc_bb_tao_moi','Biên bản nghiệm thu - Khởi tạo & đóng gói dữ liệu nghiệm thu số hóa','BAO_CAO','Biên bản số hóa'),
+(72,'bc_bb_ky_so','Biên bản nghiệm thu - Ký số phê duyệt biên bản nghiệm thu cấp Trường','BAO_CAO','Biên bản số hóa'),
+(73,'bc_bb_in_pdf','Biên bản nghiệm thu - In và xuất biên bản nghiệm thu chuẩn TDU (PDF/Excel)','BAO_CAO','Biên bản số hóa'),
+(74,'ht_nd_xem_ds','Người dùng - Xem danh sách & chi tiết hồ sơ cán bộ giảng viên','HE_THONG','Người dùng'),
+(75,'ht_nd_them_moi','Người dùng - Thêm mới tài khoản & hồ sơ cán bộ','HE_THONG','Người dùng'),
+(76,'ht_nd_sua','Người dùng - Chỉnh sửa thông tin học hàm, học vị, đơn vị','HE_THONG','Người dùng'),
+(77,'ht_nd_khoa_tk','Người dùng - Khóa / Mở khóa hoặc xóa tài khoản người dùng','HE_THONG','Người dùng'),
+(78,'ht_nd_import','Người dùng - Nhập danh sách người dùng từ Excel','HE_THONG','Người dùng'),
+(79,'ht_nd_export','Người dùng - Xuất danh sách người dùng ra Excel','HE_THONG','Người dùng'),
+(80,'ht_pq_xem_ds','Vai trò phân quyền - Xem danh sách vai trò & ma trận phân quyền','HE_THONG','Vai trò & Phân quyền'),
+(81,'ht_pq_tao_vai_tro','Vai trò phân quyền - Thêm mới, chỉnh sửa thông tin & xóa vai trò','HE_THONG','Vai trò & Phân quyền'),
+(82,'ht_pq_gan_quyen','Vai trò phân quyền - Bật / Tắt quyền hạn theo module & chức năng chi tiết','HE_THONG','Vai trò & Phân quyền'),
+(83,'ht_pq_them_thanh_vien','Vai trò phân quyền - Thêm cán bộ giảng viên vào nhóm vai trò','HE_THONG','Vai trò & Phân quyền'),
+(84,'ht_pq_xoa_thanh_vien','Vai trò phân quyền - Xóa thành viên khỏi nhóm vai trò','HE_THONG','Vai trò & Phân quyền'),
+(85,'ht_ch_xem','Cấu hình - Xem đơn giá tiết chuẩn, định mức & hệ số quy đổi','HE_THONG','Cấu hình hệ thống'),
+(86,'ht_ch_cap_nhat','Cấu hình - Cập nhật đơn giá, định mức, hệ số lớp và thuế TNCN','HE_THONG','Cấu hình hệ thống'),
+(87,'ht_nk_xem_ds','Nhật ký hệ thống - Xem và tra cứu lịch sử truy cập & thao tác dữ liệu','HE_THONG','Nhật ký hệ thống'),
+(88,'ht_nk_export','Nhật ký hệ thống - Xuất báo cáo nhật ký hệ thống ra Excel','HE_THONG','Nhật ký hệ thống'),
+(89,'ctk_cm_xem_ds','Chuyên môn khác - Xem Tổng quan & danh sách nhiệm vụ đã upload','CONG_TAC_KHAC','Nhiệm vụ chuyên môn khác'),
+(90,'ctk_cm_tai_mau','Chuyên môn khác - Tải file Excel mẫu theo từng Mã công việc','CONG_TAC_KHAC','Nhiệm vụ chuyên môn khác'),
+(91,'ctk_cm_import','Chuyên môn khác - Import Excel (Ghi đè / Nhập bổ sung)','CONG_TAC_KHAC','Nhiệm vụ chuyên môn khác'),
+(92,'ctk_cm_sua','Chuyên môn khác - Chỉnh sửa dòng dữ liệu đã upload','CONG_TAC_KHAC','Nhiệm vụ chuyên môn khác'),
+(93,'ctk_cm_xoa','Chuyên môn khác - Xóa mềm bản ghi / thu hồi lượt upload','CONG_TAC_KHAC','Nhiệm vụ chuyên môn khác'),
+(94,'ctk_cm_export','Chuyên môn khác - Xuất Excel bảng kê & file đối soát','CONG_TAC_KHAC','Nhiệm vụ chuyên môn khác'),
+(95,'ctk_nk_xem','Nhật ký Công tác khác - Xem lịch sử upload, biến động Trước → Sau & Thùng rác','CONG_TAC_KHAC','Nhật ký & Khôi phục'),
+(96,'ctk_nk_khoi_phuc','Nhật ký Công tác khác - Khôi phục bản ghi đã xóa mềm từ Thùng rác','CONG_TAC_KHAC','Nhật ký & Khôi phục'),
+(97,'ctk_nk_hoan_tac','Nhật ký Công tác khác - Hoàn tác lượt Ghi đè / Điều chỉnh (1-click Rollback)','CONG_TAC_KHAC','Nhật ký & Khôi phục'),
+(98,'ctk_nk_xoa_vinh_vien','Thùng rác Công tác khác - Chuyển lưu trữ Archive & xóa khỏi Thùng rác (Admin)','CONG_TAC_KHAC','Nhật ký & Khôi phục');
 /*!40000 ALTER TABLE `quyen_han` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `thanh_toan_cong_tac_khac`
@@ -1069,6 +1115,9 @@ CREATE TABLE `thanh_toan_cong_tac_khac` (
   `so_sinh_vien` int(11) DEFAULT 0,
   `so_hoc_ky_cvht` int(11) DEFAULT 1,
   `dia_ban_tuyen_sinh` varchar(255) DEFAULT NULL,
+  `dien_giai_1` varchar(500) DEFAULT NULL,
+  `dien_giai_2` varchar(500) DEFAULT NULL,
+  `dien_giai_3` varchar(500) DEFAULT NULL,
   `gio_quy_chuan` decimal(10,4) NOT NULL DEFAULT 0.0000,
   `don_gia` decimal(15,2) DEFAULT 120000.00,
   `thanh_tien` decimal(15,2) DEFAULT 0.00 COMMENT 'Thành tiền = gio_quy_chuan * don_gia',
@@ -1078,27 +1127,134 @@ CREATE TABLE `thanh_toan_cong_tac_khac` (
   `ghi_chu` text DEFAULT NULL,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  `deleted_at` timestamp NULL DEFAULT NULL,
+  `deleted_by_ma` varchar(50) DEFAULT NULL,
+  `deleted_by_ten` varchar(150) DEFAULT NULL,
+  `delete_batch_id` int(11) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_tt_ctk_dot` (`dot_id`),
   KEY `fk_tt_ctk_import` (`import_id`),
   KEY `fk_tt_ctk_macv` (`ma_cong_viec`),
   KEY `idx_tt_ctk_magv` (`ma_giang_vien`),
   KEY `fk_tt_ctk_nguoi_duyet` (`nguoi_duyet_id`),
+  KEY `idx_tt_ctk_deleted_at` (`deleted_at`),
+  KEY `idx_tt_ctk_dot_del_macv` (`dot_id`,`deleted_at`,`ma_cong_viec`),
   CONSTRAINT `fk_tt_ctk_dot` FOREIGN KEY (`dot_id`) REFERENCES `dot_thanh_toan` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_tt_ctk_import` FOREIGN KEY (`import_id`) REFERENCES `lich_su_import_file` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_tt_ctk_macv` FOREIGN KEY (`ma_cong_viec`) REFERENCES `dm_cong_tac_khac` (`ma_cong_viec`),
   CONSTRAINT `fk_tt_ctk_nguoi_duyet` FOREIGN KEY (`nguoi_duyet_id`) REFERENCES `nguoi_dung` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Dữ liệu chi tiết Thanh toán các công tác khác (Khảo thí, Tuyển sinh, Cố vấn...)';
+) ENGINE=InnoDB AUTO_INCREMENT=55 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Dữ liệu chi tiết Thanh toán các công tác khác (Khảo thí, Tuyển sinh, Cố vấn...)';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Dumping data for table `thanh_toan_cong_tac_khac`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `thanh_toan_cong_tac_khac` WRITE;
 /*!40000 ALTER TABLE `thanh_toan_cong_tac_khac` DISABLE KEYS */;
+INSERT INTO `thanh_toan_cong_tac_khac` VALUES
+(1,1,9,1,'HDTT','cong_tac_khac','01062004','Đỗ Chí Tâm','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',5.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,5,1,NULL,NULL,NULL,NULL,10.0000,150000.00,1500000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(2,1,9,2,'HDTT','cong_tac_khac','01062024','Lã Hồng Hải','Tiến sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',5.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,5,1,NULL,NULL,NULL,NULL,10.0000,150000.00,1500000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(3,1,9,3,'HDTT','cong_tac_khac','01062020','Nguyễn Chí Cường','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',2.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,2,1,NULL,NULL,NULL,NULL,4.0000,150000.00,600000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(4,1,9,4,'HDTT','cong_tac_khac','01062006','Nguyễn Vĩnh Thành','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',4.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,4,1,NULL,NULL,NULL,NULL,8.0000,150000.00,1200000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(5,1,9,5,'HDTT','cong_tac_khac','01062009','Trần Đức Thưởng','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',5.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,5,1,NULL,NULL,NULL,NULL,10.0000,150000.00,1500000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(6,1,9,6,'HDTT','cong_tac_khac','01062038','Bùi Xuân Tùng','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',6.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,6,1,NULL,NULL,NULL,NULL,12.0000,150000.00,1800000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(7,1,9,7,'HDTT','cong_tac_khac','01062032','Nguyễn Minh Hiếu','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',7.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,7,1,NULL,NULL,NULL,NULL,14.0000,150000.00,2100000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(8,1,9,8,'HDTT','cong_tac_khac','01062035','Lâm Tấn Phương','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',9.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,9,1,NULL,NULL,NULL,NULL,18.0000,150000.00,2700000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(9,1,9,9,'HDTT','cong_tac_khac','01062011','Đỗ Trần Như Vân','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',2.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,2,1,NULL,NULL,NULL,NULL,4.0000,150000.00,600000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(10,1,9,10,'HDTT','cong_tac_khac','01062005','Nguyễn Văn Thành','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',4.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,4,1,NULL,NULL,NULL,NULL,8.0000,150000.00,1200000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(11,1,9,11,'HDTT','cong_tac_khac','01062076','Nguyễn Phượng Kiều','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',2.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,2,1,NULL,NULL,NULL,NULL,4.0000,150000.00,600000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(12,1,9,12,'HDTT','cong_tac_khac','01062034','Trịnh Quang Minh','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',1.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,1,1,NULL,NULL,NULL,NULL,2.0000,150000.00,300000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(13,1,9,13,'HDTT','cong_tac_khac','01062033','Ngô Thị Lan','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',5.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,5,1,NULL,NULL,NULL,NULL,10.0000,150000.00,1500000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(14,1,9,14,'HDTT','cong_tac_khac','01062088','Phan Quốc Toàn','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',6.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,6,1,NULL,NULL,NULL,NULL,12.0000,150000.00,1800000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(15,1,9,15,'HDTT','cong_tac_khac','01062015','Đặng Kim Sản','Cử nhân','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',6.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,6,1,NULL,NULL,NULL,NULL,12.0000,150000.00,1800000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(16,1,9,16,'HDTT','cong_tac_khac','01062039','Phan Thanh Tuyền','Cử nhân','Khoa Kỹ thuật - Công nghệ','Hướng dẫn thực tập',7.00,0.00,'1 ngày/1 giáo viên',NULL,NULL,7,1,NULL,NULL,NULL,NULL,14.0000,150000.00,2100000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 1 (04/TTGG) - Theo kế hoạch đi thực tập của Khoa','2026-12-08 03:26:13','2026-12-08 09:06:47',NULL,NULL,NULL,NULL),
+(17,1,10,1,'QPTN','cong_tac_khac','01062004','Đỗ Chí Tâm','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',3.00,0.00,'1 năm',NULL,NULL,3,1,NULL,NULL,NULL,NULL,120.0000,150000.00,18000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(18,1,10,2,'QPTN','cong_tac_khac','01062024','Lã Hồng Hải','Tiến sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',4.00,0.00,'1 năm',NULL,NULL,4,1,NULL,NULL,NULL,NULL,160.0000,150000.00,24000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(19,1,10,3,'QPTN','cong_tac_khac','01062020','Nguyễn Chí Cường','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',1.00,0.00,'1 năm',NULL,NULL,1,1,NULL,NULL,NULL,NULL,40.0000,150000.00,6000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(20,1,10,4,'QPTN','cong_tac_khac','01062006','Nguyễn Vĩnh Thành','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',23.00,0.00,'1 năm',NULL,NULL,23,1,NULL,NULL,NULL,NULL,920.0000,150000.00,138000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(21,1,10,5,'QPTN','cong_tac_khac','01062009','Trần Đức Thưởng','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',4.00,0.00,'1 năm',NULL,NULL,4,1,NULL,NULL,NULL,NULL,160.0000,150000.00,24000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(22,1,10,6,'QPTN','cong_tac_khac','01062038','Bùi Xuân Tùng','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',5.00,0.00,'1 năm',NULL,NULL,5,1,NULL,NULL,NULL,NULL,200.0000,150000.00,30000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(23,1,10,7,'QPTN','cong_tac_khac','01062032','Nguyễn Minh Hiếu','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',1.00,0.00,'1 năm',NULL,NULL,1,1,NULL,NULL,NULL,NULL,40.0000,150000.00,6000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(24,1,10,8,'QPTN','cong_tac_khac','01062035','Lâm Tấn Phương','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',2.00,0.00,'1 năm',NULL,NULL,2,1,NULL,NULL,NULL,NULL,80.0000,150000.00,12000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(25,1,10,9,'QPTN','cong_tac_khac','01062099','Lê Tấn Mỹ','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',3.00,0.00,'1 năm',NULL,NULL,3,1,NULL,NULL,NULL,NULL,120.0000,150000.00,18000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(26,1,10,10,'QPTN','cong_tac_khac','01062005','Nguyễn Văn Thành','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',4.00,0.00,'1 năm',NULL,NULL,4,1,NULL,NULL,NULL,NULL,160.0000,150000.00,24000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL),
+(27,1,10,11,'QPTN','cong_tac_khac','01062033','Ngô Thị Lan','Thạc sĩ','Khoa Kỹ thuật - Công nghệ','Quản lý phòng thí nghiệm',5.00,0.00,'1 năm',NULL,NULL,5,1,NULL,NULL,NULL,NULL,200.0000,150000.00,30000000.00,'Học kỳ 1 2026 - 2027','CHO_DUYET',NULL,'STT 22 (04/TTGG) - Định mức kiêm nhiệm quản lý PTN / năm','2026-12-08 03:36:55','2026-12-08 03:36:55',NULL,NULL,NULL,NULL);
 /*!40000 ALTER TABLE `thanh_toan_cong_tac_khac` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
+
+--
+-- Table structure for table `thanh_toan_cong_tac_khac_archive`
+--
+
+DROP TABLE IF EXISTS `thanh_toan_cong_tac_khac_archive`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `thanh_toan_cong_tac_khac_archive` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `dot_id` int(11) NOT NULL COMMENT 'FK đợt thanh toán',
+  `import_id` int(11) DEFAULT NULL COMMENT 'FK file import gốc',
+  `stt_file` int(11) DEFAULT NULL,
+  `ma_cong_viec` varchar(50) NOT NULL COMMENT 'FK -> dm_cong_tac_khac.ma_cong_viec',
+  `phong_ban_quan_ly` varchar(50) DEFAULT 'cong_tac_khac',
+  `ma_giang_vien` varchar(50) NOT NULL COMMENT 'Mã nhân sự TDU',
+  `ho_ten` varchar(150) NOT NULL,
+  `hoc_vi` varchar(50) DEFAULT 'Thạc sĩ',
+  `don_vi` varchar(150) NOT NULL,
+  `noi_dung_cong_tac` varchar(500) NOT NULL COMMENT 'Chi tiết nhiệm vụ thực tế (VD: Coi thi HP CS101 phòng A201)',
+  `so_luong` decimal(10,2) NOT NULL DEFAULT 1.00,
+  `so_tin_chi` decimal(6,2) DEFAULT 0.00,
+  `don_vi_tinh` varchar(50) DEFAULT 'Buổi',
+  `lop_cvht` varchar(100) DEFAULT NULL,
+  `xep_loai_cvht` varchar(30) DEFAULT NULL,
+  `so_sinh_vien` int(11) DEFAULT 0,
+  `so_hoc_ky_cvht` int(11) DEFAULT 1,
+  `dia_ban_tuyen_sinh` varchar(255) DEFAULT NULL,
+  `dien_giai_1` varchar(500) DEFAULT NULL,
+  `dien_giai_2` varchar(500) DEFAULT NULL,
+  `dien_giai_3` varchar(500) DEFAULT NULL,
+  `gio_quy_chuan` decimal(10,4) NOT NULL DEFAULT 0.0000,
+  `don_gia` decimal(15,2) DEFAULT 120000.00,
+  `thanh_tien` decimal(15,2) DEFAULT 0.00 COMMENT 'Thành tiền = gio_quy_chuan * don_gia',
+  `dot_thanh_toan` varchar(150) DEFAULT 'Học kỳ 1 2026-2027',
+  `trang_thai_duyet` enum('CHO_DUYET','DA_DUYET','TU_CHOI') DEFAULT 'CHO_DUYET',
+  `nguoi_duyet_id` bigint(20) DEFAULT NULL COMMENT 'Trưởng đơn vị phụ trách thẩm định',
+  `ghi_chu` text DEFAULT NULL,
+  `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  `deleted_at` timestamp NULL DEFAULT NULL,
+  `deleted_by_ma` varchar(50) DEFAULT NULL,
+  `deleted_by_ten` varchar(150) DEFAULT NULL,
+  `delete_batch_id` int(11) DEFAULT NULL,
+  `archived_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `archived_by_ma` varchar(50) DEFAULT NULL,
+  `archived_by_ten` varchar(150) DEFAULT NULL,
+  `archive_reason` varchar(100) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `fk_tt_ctk_dot` (`dot_id`),
+  KEY `fk_tt_ctk_import` (`import_id`),
+  KEY `fk_tt_ctk_macv` (`ma_cong_viec`),
+  KEY `idx_tt_ctk_magv` (`ma_giang_vien`),
+  KEY `fk_tt_ctk_nguoi_duyet` (`nguoi_duyet_id`),
+  KEY `idx_tt_ctk_deleted_at` (`deleted_at`),
+  KEY `idx_tt_ctk_dot_del_macv` (`dot_id`,`deleted_at`,`ma_cong_viec`)
+) ENGINE=InnoDB AUTO_INCREMENT=54 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Dữ liệu chi tiết Thanh toán các công tác khác (Khảo thí, Tuyển sinh, Cố vấn...)';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Dumping data for table `thanh_toan_cong_tac_khac_archive`
+--
+
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
+LOCK TABLES `thanh_toan_cong_tac_khac_archive` WRITE;
+/*!40000 ALTER TABLE `thanh_toan_cong_tac_khac_archive` DISABLE KEYS */;
+/*!40000 ALTER TABLE `thanh_toan_cong_tac_khac_archive` ENABLE KEYS */;
+UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `thanh_toan_gio_giang`
@@ -1147,12 +1303,15 @@ CREATE TABLE `thanh_toan_gio_giang` (
 -- Dumping data for table `thanh_toan_gio_giang`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `thanh_toan_gio_giang` WRITE;
 /*!40000 ALTER TABLE `thanh_toan_gio_giang` DISABLE KEYS */;
 INSERT INTO `thanh_toan_gio_giang` VALUES
 (1,1,NULL,1,'TDU00128','Mai Nhựt Long','Thạc sĩ','Khoa Công nghệ thông tin','CNTT301','Lập trình ứng dụng Web nâng cao','24DH_CNTT01',3.0,55,45.00,1.10,1.00,49.50,120000.00,5940000.00,'DA_DUYET',1,'Đã hoàn thành giảng dạy','2026-11-19 07:40:04','2026-11-19 07:40:04');
 /*!40000 ALTER TABLE `thanh_toan_gio_giang` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Temporary table structure for view `v_tong_hop_thu_lao_theo_dot`
@@ -1163,24 +1322,24 @@ DROP TABLE IF EXISTS `v_tong_hop_thu_lao_theo_dot`;
 SET @saved_cs_client     = @@character_set_client;
 SET character_set_client = utf8mb4;
 /*!50001 CREATE VIEW `v_tong_hop_thu_lao_theo_dot` AS SELECT
- NULL AS `dot_id`,
- NULL AS `ma_dot`,
- NULL AS `ten_dot`,
- NULL AS `nam_hoc`,
- NULL AS `hoc_ky`,
- NULL AS `trang_thai_dot`,
- NULL AS `ma_giang_vien`,
- NULL AS `ho_ten`,
- NULL AS `hoc_vi`,
- NULL AS `don_vi`,
- NULL AS `gio_gio_giang`,
- NULL AS `tien_gio_giang`,
- NULL AS `gio_cong_tac_khac`,
- NULL AS `tien_cong_tac_khac`,
- NULL AS `tong_gio_quy_chuan`,
- NULL AS `tong_thu_lao_truoc_thue`,
- NULL AS `thue_tncn_10_phan_tram`,
- NULL AS `thuc_nhan_sau_thue` */;
+ 1 AS `dot_id`,
+  1 AS `ma_dot`,
+  1 AS `ten_dot`,
+  1 AS `nam_hoc`,
+  1 AS `hoc_ky`,
+  1 AS `trang_thai_dot`,
+  1 AS `ma_giang_vien`,
+  1 AS `ho_ten`,
+  1 AS `hoc_vi`,
+  1 AS `don_vi`,
+  1 AS `gio_gio_giang`,
+  1 AS `tien_gio_giang`,
+  1 AS `gio_cong_tac_khac`,
+  1 AS `tien_cong_tac_khac`,
+  1 AS `tong_gio_quy_chuan`,
+  1 AS `tong_thu_lao_truoc_thue`,
+  1 AS `thue_tncn_10_phan_tram`,
+  1 AS `thuc_nhan_sau_thue` */;
 SET character_set_client = @saved_cs_client;
 
 --
@@ -1199,13 +1358,14 @@ CREATE TABLE `vai_tro` (
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `ma_vai_tro` (`ma_vai_tro`)
-) ENGINE=InnoDB AUTO_INCREMENT=30 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=33 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
 -- Dumping data for table `vai_tro`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `vai_tro` WRITE;
 /*!40000 ALTER TABLE `vai_tro` DISABLE KEYS */;
 INSERT INTO `vai_tro` VALUES
@@ -1240,6 +1400,8 @@ INSERT INTO `vai_tro` VALUES
 (29,'MOI','Mới','Nhóm vai trò Mới trên hệ thống Thanh toán giờ giảng TDU.','#2563eb','2026-11-20 09:18:02');
 /*!40000 ALTER TABLE `vai_tro` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
 -- Table structure for table `vai_tro_quyen`
@@ -1262,6 +1424,7 @@ CREATE TABLE `vai_tro_quyen` (
 -- Dumping data for table `vai_tro_quyen`
 --
 
+SET @OLD_AUTOCOMMIT=@@AUTOCOMMIT, @@AUTOCOMMIT=0;
 LOCK TABLES `vai_tro_quyen` WRITE;
 /*!40000 ALTER TABLE `vai_tro_quyen` DISABLE KEYS */;
 INSERT INTO `vai_tro_quyen` VALUES
@@ -1547,12 +1710,16 @@ INSERT INTO `vai_tro_quyen` VALUES
 (29,67);
 /*!40000 ALTER TABLE `vai_tro_quyen` ENABLE KEYS */;
 UNLOCK TABLES;
+COMMIT;
+SET AUTOCOMMIT=@OLD_AUTOCOMMIT;
 
 --
--- Current Database: `tdu_thantoan_db`
+-- Dumping events for database 'tdu_thantoan_db'
 --
 
-USE `tdu_thantoan_db`;
+--
+-- Dumping routines for database 'tdu_thantoan_db'
+--
 
 --
 -- Final view structure for view `v_tong_hop_thu_lao_theo_dot`
@@ -1579,6 +1746,6 @@ USE `tdu_thantoan_db`;
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
 /*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
 /*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
-/*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
+/*M!100616 SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY */;
 
--- Dump completed on 2026-12-06 21:57:34
+-- Dump completed on 2026-12-10 10:45:56

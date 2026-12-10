@@ -35,6 +35,7 @@ import { downloadDepartmentExcelTemplateLive, downloadJobDutyExcelTemplateLive, 
 import { JobDutyItem } from './data/jobDutyCatalog';
 import { findOrganizationUnit, normalizeOrgString } from './data/personnelCatalog';
 import { matchesOtherDutyAccountScope, resolveEffectiveUserScope } from './utils/rolePermissions';
+import { getClientAuthHeaders } from './utils/authHeaders';
 import { SystemUsersPage } from './components/SystemUsersPage';
 import { SystemRoleGroupPage } from './components/SystemRoleGroupPage';
 import { SystemConfigPage, DEFAULT_PERIODS } from './components/SystemConfigPage';
@@ -351,9 +352,17 @@ export default function App() {
     )
   );
 
+  const [rolesVersion, setRolesVersion] = useState(0);
+
+  useEffect(() => {
+    const onRolesUpdated = () => setRolesVersion((v) => v + 1);
+    window.addEventListener('tdu-roles-updated', onRolesUpdated);
+    return () => window.removeEventListener('tdu-roles-updated', onRolesUpdated);
+  }, []);
+
   const currentUserScope = useMemo(
     () => resolveEffectiveUserScope(currentAccount, currentRole),
-    [currentAccount, currentRole]
+    [currentAccount, currentRole, rolesVersion]
   );
 
   // Sync Other Duties data from MySQL DB API (thanh_toan_cong_tac_khac)
@@ -716,13 +725,59 @@ export default function App() {
     setActiveSidebarItem(scope.defaultSidebarItem);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    } catch {}
     try {
       localStorage.removeItem('tdu_auth_user');
       localStorage.removeItem('tdu_token');
     } catch {}
     setIsAuthenticated(false);
   };
+
+  // Xác thực lại phiên đăng nhập thật với Backend (/api/auth/me) khi khởi động
+  useEffect(() => {
+    let token = '';
+    try {
+      token = localStorage.getItem('tdu_token') || '';
+    } catch {}
+    if (token.startsWith('quick-sso-') || token.startsWith('token-')) {
+      return;
+    }
+
+    fetch('/api/auth/me', {
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.success && data?.user) {
+          try {
+            localStorage.setItem('tdu_auth_user', JSON.stringify(data.user));
+          } catch {}
+          setCurrentAccount((prev) => ({
+            ...prev,
+            id: String(data.user.id || prev.id),
+            fullName: data.user.hoTen || prev.fullName,
+            email: data.user.email || prev.email,
+            departmentName: data.user.donVi || prev.departmentName,
+            chucVu: data.user.chucVu || prev.chucVu,
+            maGV: data.user.maNhanSu || prev.maGV,
+            roles: Array.isArray(data.user.roles) ? data.user.roles : prev.roles,
+            permissions: Array.isArray(data.user.permissions) ? data.user.permissions : prev.permissions,
+          }));
+          setIsAuthenticated(true);
+        } else if ((res.status === 401 || res.status === 403) && token) {
+          try {
+            localStorage.removeItem('tdu_auth_user');
+            localStorage.removeItem('tdu_token');
+          } catch {}
+          setIsAuthenticated(false);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [isAppendMode, setIsAppendMode] = useState<boolean>(false);
   const [isMinutesOpen, setIsMinutesOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -1124,7 +1179,8 @@ export default function App() {
       try {
         const res = await fetch('/api/other-duties/batch-import', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: getClientAuthHeaders(true, currentAccount),
           body: JSON.stringify({
             department: withPeriod.phongBanQuanLy,
             subgroup: otherDutiesTab,
@@ -1213,7 +1269,11 @@ export default function App() {
         const deptForDelete = isOtherDutyDept(selectedDepartment) ? selectedDepartment : target.phongBanQuanLy;
         const res = await fetch(
           `/api/other-duties/lecturer/${encodeURIComponent(maGV)}?department=${deptForDelete}&subgroup=${otherDutiesTab}&${actorQs}`,
-          { method: 'DELETE' }
+          {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: getClientAuthHeaders(false, currentAccount),
+          }
         );
         const json = await res.json().catch(() => ({}));
         if (!res.ok && json?.message) {
@@ -1379,7 +1439,11 @@ export default function App() {
         try {
           const res = await fetch(
             `/api/other-duties/clear?department=${selectedDepartment}&subgroup=${otherDutiesTab}&${actorQs}`,
-            { method: 'DELETE' }
+            {
+              method: 'DELETE',
+              credentials: 'include',
+              headers: getClientAuthHeaders(false, currentAccount),
+            }
           );
           const json = await res.json().catch(() => ({}));
           if (!res.ok && json?.message) {
@@ -1412,7 +1476,11 @@ export default function App() {
         actor_unit: currentAccount?.departmentName || '',
       }).toString();
       try {
-        const res = await fetch(`/api/other-duties/clear?department=all&${actorQs}`, { method: 'DELETE' });
+        const res = await fetch(`/api/other-duties/clear?department=all&${actorQs}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: getClientAuthHeaders(false, currentAccount),
+        });
         const json = await res.json().catch(() => ({}));
         if (!res.ok && json?.message) {
           alert(json.message);
@@ -1426,20 +1494,63 @@ export default function App() {
     }
   };
 
-  // Xác định phạm vi Khoa để xuất sẵn danh sách GV trong Mẫu import (ưu tiên bộ lọc Khoa đang chọn -> Khoa của tài khoản -> Toàn trường)
+  // Xác định phạm vi Khoa để xuất sẵn danh sách GV trong Mẫu import (ưu tiên bộ lọc Khoa đang chọn -> Khoa của tài khoản -> Vai trò Khoa được gán -> Toàn trường)
   const resolvedTemplateFaculty = useMemo(() => {
     if (filters.faculty && filters.faculty !== 'all') {
       return filters.faculty;
     }
     const acctDept = (currentAccount?.departmentName || '').trim();
+    const matchedAcctUnit = findOrganizationUnit(acctDept);
+    if (matchedAcctUnit?.category === 'khoi_khoa') {
+      return matchedAcctUnit.name;
+    }
     if (
       acctDept.toLowerCase().startsWith('khoa') ||
       acctDept.toLowerCase().startsWith('bộ môn')
     ) {
       return acctDept;
     }
+
+    const roleHints: string[] = [];
+    if (Array.isArray(currentAccount?.roles)) {
+      roleHints.push(...currentAccount.roles);
+    }
+    try {
+      const savedRolesRaw = localStorage.getItem('tdu_roles_state_v3');
+      const authRaw = localStorage.getItem('tdu_auth_user');
+      const authUser = authRaw ? JSON.parse(authRaw) : null;
+      const acctEmail = String(currentAccount?.email || authUser?.email || '').trim().toLowerCase();
+      const acctCode = String(currentAccount?.maGV || authUser?.maNhanSu || '').trim().toUpperCase();
+      if (savedRolesRaw) {
+        const parsedRoles = JSON.parse(savedRolesRaw);
+        if (Array.isArray(parsedRoles)) {
+          for (const roleItem of parsedRoles) {
+            const members = Array.isArray(roleItem?.members) ? roleItem.members : [];
+            const isMember = members.some(
+              (m: any) =>
+                (acctEmail && String(m?.email || '').trim().toLowerCase() === acctEmail) ||
+                (acctCode && String(m?.code || '').trim().toUpperCase() === acctCode)
+            );
+            if (isMember) {
+              if (roleItem.code) roleHints.push(String(roleItem.code));
+              if (roleItem.name) roleHints.push(String(roleItem.name));
+            }
+          }
+        }
+      }
+    } catch {
+      // Bỏ qua lỗi đọc localStorage
+    }
+
+    for (const hint of roleHints) {
+      const unit = findOrganizationUnit(hint.replace(/_/g, ' '));
+      if (unit && unit.category === 'khoi_khoa') {
+        return unit.name;
+      }
+    }
+
     return 'all';
-  }, [filters.faculty, currentAccount]);
+  }, [filters.faculty, currentAccount, rolesVersion]);
 
   // Excel Template Download per Department (tự động lấy danh sách người dùng & Mã CV từ MySQL theo Khoa)
   const handleDownloadTemplate = async (templateDept?: DepartmentUnit) => {
@@ -1474,7 +1585,8 @@ export default function App() {
       try {
         const res = await fetch('/api/other-duties/batch-import', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: getClientAuthHeaders(true, currentAccount),
           body: JSON.stringify({
             department: effectiveDept,
             subgroup: effectiveSubgroup,
@@ -1641,9 +1753,9 @@ export default function App() {
               onUpdateAccounts={setAccounts}
             />
           ) : activeSidebarItem === 'he_thong_nguoi_dung' ? (
-            <SystemUsersPage />
+            <SystemUsersPage scope={currentUserScope} />
           ) : activeSidebarItem === 'he_thong_phan_quyen' ? (
-            <SystemRoleGroupPage />
+            <SystemRoleGroupPage scope={currentUserScope} />
           ) : activeSidebarItem === 'he_thong_cau_hinh' ? (
             <SystemConfigPage
               periods={periods}
@@ -1737,7 +1849,8 @@ export default function App() {
                       try {
                         await fetch('/api/nckh/save-lecturer', {
                           method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
+                          credentials: 'include',
+                          headers: getClientAuthHeaders(true, currentAccount),
                           body: JSON.stringify({
                             ma_giang_vien: selectedResearchScheduleMaGV,
                             records: updated,

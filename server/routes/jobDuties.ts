@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db.js';
 import { INITIAL_JOB_DUTIES } from '../../src/data/jobDutyCatalog.js';
+import { requireAuthPermission } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -74,7 +75,7 @@ router.get('/', async (_req: Request, res: Response) => {
 });
 
 // 2. Thêm mới một Mã CV dùng chung
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', requireAuthPermission('ht_ch_cap_nhat'), async (req: Request, res: Response) => {
   try {
     const {
       maCV,
@@ -136,7 +137,7 @@ router.post('/', async (req: Request, res: Response) => {
 });
 
 // 3. Cập nhật thông tin & hệ số Mã CV
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', requireAuthPermission('ht_ch_cap_nhat'), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const {
@@ -206,7 +207,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 });
 
 // 4. Bật/Tắt trạng thái áp dụng của Mã CV
-router.patch('/:id/status', async (req: Request, res: Response) => {
+router.patch('/:id/status', requireAuthPermission('ht_ch_cap_nhat'), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { trangThai } = req.body;
@@ -219,7 +220,7 @@ router.patch('/:id/status', async (req: Request, res: Response) => {
 });
 
 // 5. Xóa Mã CV khỏi danh mục dùng chung
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', requireAuthPermission('ht_ch_cap_nhat'), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     await pool.query('DELETE FROM dm_cong_tac_khac WHERE id = ? OR ma_cong_viec = ?', [id, id]);
@@ -236,7 +237,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
 });
 
 // 6. Khôi phục toàn bộ 26 Mã CV chuẩn dùng chung (từ bộ 34 mục 04/TTGG)
-router.post('/reset', async (_req: Request, res: Response) => {
+router.post('/reset', requireAuthPermission('ht_ch_cap_nhat'), async (_req: Request, res: Response) => {
   try {
     for (const item of INITIAL_JOB_DUTIES) {
       const deptName = UNIT_LABEL_MAP[item.donViQuanLy] || 'Khoa chuyên môn';

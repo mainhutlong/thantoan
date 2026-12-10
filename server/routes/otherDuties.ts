@@ -1,7 +1,10 @@
 import { Router } from 'express';
+import jwt from 'jsonwebtoken';
 import { pool } from '../db.js';
+import { requireAuthPermission } from '../middleware/auth.js';
 
 const router = Router();
+const JWT_SECRET = process.env.JWT_SECRET || 'tdu_thantoan_jwt_secret_key_2026';
 
 const EXAM_CODES = ['RDTL', 'RDTN', 'CTHK', 'CTHK_SDH', 'CBHK'];
 const ADMISSION_CODES = ['CTTS'];
@@ -57,11 +60,67 @@ async function ensureSoftDeleteColumns(connOrPool: any): Promise<boolean> {
     if (alterStatements.length > 0) {
       await connOrPool.query(`ALTER TABLE thanh_toan_cong_tac_khac ${alterStatements.join(', ')}`);
     }
+
+    // Bảo đảm có chỉ mục phục vụ truy vấn xóa mềm & lọc theo kỳ/mã công việc
+    try {
+      const [idxRows]: any = await connOrPool.query('SHOW INDEX FROM thanh_toan_cong_tac_khac');
+      const idxSet = new Set<string>((idxRows || []).map((idx: any) => String(idx.Key_name)));
+      if (!idxSet.has('idx_tt_ctk_deleted_at')) {
+        await connOrPool.query('CREATE INDEX idx_tt_ctk_deleted_at ON thanh_toan_cong_tac_khac (deleted_at)');
+      }
+      if (!idxSet.has('idx_tt_ctk_dot_del_macv')) {
+        await connOrPool.query(
+          'CREATE INDEX idx_tt_ctk_dot_del_macv ON thanh_toan_cong_tac_khac (dot_id, deleted_at, ma_cong_viec)'
+        );
+      }
+    } catch (idxErr: any) {
+      console.warn('Không thể tự tạo index xóa mềm trên thanh_toan_cong_tac_khac:', idxErr?.message || idxErr);
+    }
+
     softDeleteColumnsReady = true;
     return true;
   } catch (err: any) {
     console.warn('Không thể tự bổ sung cột xóa mềm (deleted_at):', err?.message || err);
     softDeleteColumnsReady = false;
+    return false;
+  }
+}
+
+let archiveTableReady: boolean | null = null;
+async function ensureArchiveTable(connOrPool: any): Promise<boolean> {
+  if (archiveTableReady === true) return true;
+  try {
+    await connOrPool.query('CREATE TABLE IF NOT EXISTS thanh_toan_cong_tac_khac_archive LIKE thanh_toan_cong_tac_khac');
+    const [srcCols]: any = await connOrPool.query('SHOW COLUMNS FROM thanh_toan_cong_tac_khac');
+    const [archCols]: any = await connOrPool.query('SHOW COLUMNS FROM thanh_toan_cong_tac_khac_archive');
+    const archSet = new Set<string>((archCols || []).map((c: any) => String(c.Field)));
+    const alters: string[] = [];
+    for (const sc of srcCols || []) {
+      const field = String(sc.Field);
+      if (!archSet.has(field)) {
+        alters.push(`ADD COLUMN \`${field}\` ${sc.Type} NULL DEFAULT NULL`);
+      }
+    }
+    if (!archSet.has('archived_at')) {
+      alters.push('ADD COLUMN archived_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP');
+    }
+    if (!archSet.has('archived_by_ma')) {
+      alters.push('ADD COLUMN archived_by_ma VARCHAR(50) DEFAULT NULL');
+    }
+    if (!archSet.has('archived_by_ten')) {
+      alters.push('ADD COLUMN archived_by_ten VARCHAR(150) DEFAULT NULL');
+    }
+    if (!archSet.has('archive_reason')) {
+      alters.push('ADD COLUMN archive_reason VARCHAR(100) DEFAULT NULL');
+    }
+    if (alters.length > 0) {
+      await connOrPool.query(`ALTER TABLE thanh_toan_cong_tac_khac_archive ${alters.join(', ')}`);
+    }
+    archiveTableReady = true;
+    return true;
+  } catch (err: any) {
+    console.warn('Không thể khởi tạo bảng lưu trữ archive:', err?.message || err);
+    archiveTableReady = false;
     return false;
   }
 }
@@ -73,7 +132,7 @@ async function isDotLocked(connOrPool: any, dotId: number): Promise<boolean> {
     [dotId]
   );
   const status = String(rows?.[0]?.trang_thai || '').trim().toUpperCase();
-  return ['DA_KHOA', 'KHOA', 'LOCKED', 'DA_CHI_TRA'].includes(status);
+  return ['DA_KHOA', 'DA_KHOA_SO', 'KHOA', 'LOCKED', 'DA_CHI_TRA'].includes(status);
 }
 
 let uploadLogColumnsReady: boolean | null = null;
@@ -586,6 +645,236 @@ function buildDutyLegacyKey(maGV: string, maCV: string, lopCvht?: string | null)
   return [String(maGV || '').trim().toUpperCase(), code, lop].join('|');
 }
 
+interface CallerAuthorizationScope {
+  authenticated: boolean;
+  userId: number | null;
+  email: string;
+  maNhanSu: string;
+  hoTen: string;
+  donVi: string;
+  roles: string[];
+  permissions: string[];
+  isSuperAdmin: boolean;
+  canViewAllTrash: boolean;
+  isKhaoThi: boolean;
+  isTuyenSinh: boolean;
+  isChuyenVienKhoa: boolean;
+  isCVHT: boolean;
+  isGiangVien: boolean;
+}
+
+const SUPER_ADMIN_EMAILS = new Set(['mnlong@tdu.edu.vn', 'cvdanh@tdu.edu.vn']);
+const SUPER_ADMIN_CODES = new Set(['01067017']);
+const SUPER_ADMIN_ROLE_CODES = new Set(['QUAN_TRI_VIEN_HE_THONG', 'SUPER_ADMIN', 'ADMIN']);
+const FINANCE_ROLE_CODES = new Set(['PHONG_TAI_CHINH_KE_HOACH', 'TAI_CHINH', 'KE_TOAN', 'BAN_GIAM_HIEU']);
+
+async function resolveCallerScope(connOrPool: any, req: any): Promise<CallerAuthorizationScope> {
+  const authHeader = String(req?.headers?.authorization || '').trim();
+  let jwtEmail = '';
+  let jwtMa = '';
+  let jwtRoles: string[] = [];
+  let jwtPerms: string[] = [];
+  let hasVerifiedJwt = false;
+
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token && !token.startsWith('quick-sso-') && !token.startsWith('token-')) {
+      try {
+        const decoded: any = jwt.verify(token, JWT_SECRET);
+        hasVerifiedJwt = true;
+        jwtEmail = String(decoded?.email || '').trim().toLowerCase();
+        jwtMa = String(decoded?.maNhanSu || '').trim().toUpperCase();
+        jwtRoles = Array.isArray(decoded?.roles) ? decoded.roles.map((r: any) => String(r).trim().toUpperCase()) : [];
+        jwtPerms = Array.isArray(decoded?.permissions) ? decoded.permissions.map((p: any) => String(p).trim().toUpperCase()) : [];
+      } catch {
+        hasVerifiedJwt = false;
+      }
+    }
+  }
+
+  const headerEmail = String(req?.headers?.['x-actor-email'] || '').trim().toLowerCase();
+  const headerMa = String(req?.headers?.['x-actor-ma-gv'] || '').trim().toUpperCase();
+  const queryEmail = String(req?.query?.actor_email || req?.query?.email || '').trim().toLowerCase();
+  const queryMa = String(req?.query?.actor_ma_gv || req?.query?.ma_gv || '').trim().toUpperCase();
+  const bodyEmail = String(req?.body?.actor_email || req?.body?.email || '').trim().toLowerCase();
+  const bodyMa = String(req?.body?.actor_ma_gv || req?.body?.ma_gv || '').trim().toUpperCase();
+
+  const lookupEmail = jwtEmail || headerEmail || queryEmail || bodyEmail;
+  const lookupMa = jwtMa || headerMa || queryMa || bodyMa;
+
+  if (!hasVerifiedJwt && !lookupEmail && !lookupMa) {
+    return {
+      authenticated: false,
+      userId: null,
+      email: '',
+      maNhanSu: '',
+      hoTen: '',
+      donVi: '',
+      roles: [],
+      permissions: [],
+      isSuperAdmin: false,
+      canViewAllTrash: false,
+      isKhaoThi: false,
+      isTuyenSinh: false,
+      isChuyenVienKhoa: false,
+      isCVHT: false,
+      isGiangVien: false,
+    };
+  }
+
+  let dbUser: any = null;
+  if (lookupEmail || lookupMa) {
+    const [rows]: any = await connOrPool.query(
+      `SELECT u.id, u.ma_nhan_su, u.ho_ten, u.email, u.chuc_vu, dv.ten_don_vi,
+              GROUP_CONCAT(DISTINCT v.ma_vai_tro) AS roles,
+              GROUP_CONCAT(DISTINCT q.ma_quyen) AS permissions
+       FROM nguoi_dung u
+       LEFT JOIN don_vi dv ON u.don_vi_id = dv.id
+       LEFT JOIN nguoi_dung_vai_tro uv ON u.id = uv.nguoi_dung_id
+       LEFT JOIN vai_tro v ON uv.vai_tro_id = v.id
+       LEFT JOIN vai_tro_quyen vq ON v.id = vq.vai_tro_id
+       LEFT JOIN quyen_han q ON vq.quyen_han_id = q.id
+       WHERE (LOWER(u.email) = ? AND ? <> '') OR (UPPER(u.ma_nhan_su) = ? AND ? <> '')
+       GROUP BY u.id
+       LIMIT 1`,
+      [lookupEmail, lookupEmail, lookupMa, lookupMa]
+    );
+    if (rows && rows.length > 0) dbUser = rows[0];
+  }
+
+  const email = String(dbUser?.email || lookupEmail || '').trim().toLowerCase();
+  const maNhanSu = String(dbUser?.ma_nhan_su || lookupMa || '').trim().toUpperCase();
+  const hoTen = String(dbUser?.ho_ten || '').trim();
+  const donVi = String(dbUser?.ten_don_vi || '').trim();
+  const chucVu = String(dbUser?.chuc_vu || '').trim().toLowerCase();
+  const donViLower = donVi.toLowerCase();
+
+  const dbRoles = dbUser?.roles
+    ? String(dbUser.roles)
+        .split(',')
+        .map((r) => r.trim().toUpperCase())
+        .filter(Boolean)
+    : [];
+  const dbPerms = dbUser?.permissions
+    ? String(dbUser.permissions)
+        .split(',')
+        .map((p) => p.trim().toUpperCase())
+        .filter(Boolean)
+    : [];
+
+  const roles = Array.from(new Set([...dbRoles, ...(hasVerifiedJwt ? jwtRoles : [])]));
+  const permissions = Array.from(new Set([...dbPerms, ...(hasVerifiedJwt ? jwtPerms : [])]));
+
+  const isSuperAdmin =
+    SUPER_ADMIN_EMAILS.has(email) ||
+    email.includes('mainhutlong') ||
+    SUPER_ADMIN_CODES.has(maNhanSu) ||
+    roles.some((r) => SUPER_ADMIN_ROLE_CODES.has(r)) ||
+    permissions.includes('*') ||
+    permissions.includes('ALL');
+
+  const isFinance =
+    !isSuperAdmin &&
+    (roles.some((r) => FINANCE_ROLE_CODES.has(r)) ||
+      donViLower.includes('tài chính') ||
+      donViLower.includes('tai chinh'));
+
+  const isKhaoThi =
+    !isSuperAdmin &&
+    !isFinance &&
+    (roles.includes('TT_KHAO_THI') ||
+      roles.includes('KHAO_THI') ||
+      donViLower.includes('khảo thí') ||
+      donViLower.includes('khao thi') ||
+      donViLower.includes('kiểm tra và đảm bảo chất lượng'));
+
+  const isTuyenSinh =
+    !isSuperAdmin &&
+    !isFinance &&
+    !isKhaoThi &&
+    (roles.includes('TUYEN_SINH') ||
+      roles.includes('PHONG_TUYEN_SINH') ||
+      donViLower.includes('tuyển sinh') ||
+      donViLower.includes('tuyen sinh'));
+
+  const isCVHT =
+    !isSuperAdmin &&
+    !isFinance &&
+    !isKhaoThi &&
+    !isTuyenSinh &&
+    (roles.includes('UPLOAD_CVHT') ||
+      roles.includes('CO_VAN_HOC_TAP') ||
+      donViLower.includes('ctct') ||
+      donViLower.includes('quản lý sinh viên'));
+
+  const isChuyenVienKhoa =
+    !isSuperAdmin &&
+    !isFinance &&
+    !isKhaoThi &&
+    !isTuyenSinh &&
+    !isCVHT &&
+    (roles.includes('CHUYEN_VIEN_KHOA') ||
+      roles.includes('UPLOAD_KHOA') ||
+      chucVu.includes('chuyên viên khoa') ||
+      chucVu.includes('trợ lý khoa') ||
+      chucVu.includes('thư ký khoa'));
+
+  const isGiangVien =
+    !isSuperAdmin && !isFinance && !isKhaoThi && !isTuyenSinh && !isCVHT && !isChuyenVienKhoa;
+
+  return {
+    authenticated: true,
+    userId: dbUser ? Number(dbUser.id) : null,
+    email,
+    maNhanSu,
+    hoTen,
+    donVi,
+    roles,
+    permissions,
+    isSuperAdmin,
+    canViewAllTrash: isSuperAdmin || isFinance,
+    isKhaoThi,
+    isTuyenSinh,
+    isChuyenVienKhoa,
+    isCVHT,
+    isGiangVien,
+  };
+}
+
+function matchesCallerTrashRow(caller: CallerAuthorizationScope, row: any): boolean {
+  if (!caller.authenticated) return false;
+  if (caller.canViewAllTrash) return true;
+  if (caller.isGiangVien) return false;
+
+  const code = String(row.ma_cong_viec || '').trim().toUpperCase();
+  const dept = String(row.phong_ban_quan_ly || '').trim();
+
+  let inDutyScope = false;
+  if (caller.isKhaoThi && (dept === 'khao_thi' || EXAM_CODES.includes(code))) {
+    inDutyScope = true;
+  }
+  if (caller.isTuyenSinh && (dept === 'tuyen_sinh' || ADMISSION_CODES.includes(code))) {
+    inDutyScope = true;
+  }
+  if (
+    (caller.isChuyenVienKhoa || caller.isCVHT) &&
+    ['cong_tac_khac', 'do_an', 'co_van_hoc_tap'].includes(dept) &&
+    !EXAM_CODES.includes(code) &&
+    !ADMISSION_CODES.includes(code)
+  ) {
+    inDutyScope = true;
+  }
+  if (!inDutyScope) return false;
+
+  const impEmail = String(row.importer_email || '').trim().toLowerCase();
+  const impMa = String(row.importer_ma_gv || '').trim().toUpperCase();
+  const delMa = String(row.deleted_by_ma || '').trim().toUpperCase();
+
+  if (caller.email && impEmail && impEmail === caller.email) return true;
+  if (caller.maNhanSu && (impMa === caller.maNhanSu || delMa === caller.maNhanSu)) return true;
+  return false;
+}
+
 async function insertAuditLogEntry(
   conn: any,
   hasUploadLogCols: boolean,
@@ -678,36 +967,34 @@ async function softDeleteRowsAndLog(
     ).join(',');
   const totalHours = rowsToDelete.reduce((s: number, r: any) => s + (Number(r.gio_quy_chuan) || 0), 0);
 
-  let deleteBatchId: number | null = null;
-  try {
-    deleteBatchId = await insertAuditLogEntry(conn, hasUploadLogCols, {
-      dotId,
-      maCongViec: codes,
-      loaiHanhDong,
-      tenFile,
-      soDong: rowsToDelete.length,
-      tongGioQC: totalHours,
-      actor,
-      ghiChu,
-      chiTiet: rowsToDelete.map(dbRowToDetailSnapshot),
-      thayDoi: rowsToDelete.map((r: any) => {
-        const comp = dbRowToComparable(r);
-        return {
-          action: 'deleted' as const,
-          maGV: comp.maGV,
-          hoTen: comp.hoTen,
-          donVi: comp.donVi,
-          maCV: comp.maCV,
-          fields: [
-            { label: 'Số lượng', before: fmtNumDiff(comp.soLuong), after: afterLabel },
-            { label: 'Giờ QC', before: fmtNumDiff(comp.gioQC), after: '0' },
-            ...(comp.ghiChu ? [{ label: 'Ghi chú', before: comp.ghiChu, after: afterLabel }] : []),
-          ],
-        };
-      }),
-    });
-  } catch (logErr) {
-    console.warn('Bỏ qua ghi nhật ký xóa mềm:', logErr);
+  const deleteBatchId = await insertAuditLogEntry(conn, hasUploadLogCols, {
+    dotId,
+    maCongViec: codes,
+    loaiHanhDong,
+    tenFile,
+    soDong: rowsToDelete.length,
+    tongGioQC: totalHours,
+    actor,
+    ghiChu,
+    chiTiet: rowsToDelete.map(dbRowToDetailSnapshot),
+    thayDoi: rowsToDelete.map((r: any) => {
+      const comp = dbRowToComparable(r);
+      return {
+        action: 'deleted' as const,
+        maGV: comp.maGV,
+        hoTen: comp.hoTen,
+        donVi: comp.donVi,
+        maCV: comp.maCV,
+        fields: [
+          { label: 'Số lượng', before: fmtNumDiff(comp.soLuong), after: afterLabel },
+          { label: 'Giờ QC', before: fmtNumDiff(comp.gioQC), after: '0' },
+          ...(comp.ghiChu ? [{ label: 'Ghi chú', before: comp.ghiChu, after: afterLabel }] : []),
+        ],
+      };
+    }),
+  });
+  if (!deleteBatchId) {
+    throw new Error('Không thể ghi nhật ký kiểm toán (Audit Log) cho thao tác xóa; giao dịch đã được hoàn tác để bảo toàn dấu vết.');
   }
 
   const ids = rowsToDelete.map((r: any) => Number(r.id)).filter((id: number) => Number.isInteger(id) && id > 0);
@@ -819,9 +1106,24 @@ router.get('/', async (req, res) => {
  * GET /api/other-duties/trash
  * Lấy danh sách bản ghi đã xóa mềm (deleted_at IS NOT NULL) để xem và khôi phục
  */
-router.get('/trash', async (_req, res) => {
+router.get('/trash', async (req, res) => {
   try {
+    const caller = await resolveCallerScope(pool, req);
+    if (!caller.authenticated) {
+      return res.status(401).json({
+        success: false,
+        message: 'Vui lòng xác thực tài khoản trước khi truy cập Thùng rác Công tác khác.',
+      });
+    }
+    if (caller.isGiangVien) {
+      return res.status(403).json({
+        success: false,
+        message: 'Tài khoản Giảng viên không có quyền xem hoặc khôi phục Thùng rác.',
+      });
+    }
+
     const hasSoftDelete = await ensureSoftDeleteColumns(pool);
+    const hasLogCols = await ensureUploadLogColumns(pool);
     if (!hasSoftDelete) {
       return res.json({ success: true, data: [] });
     }
@@ -832,15 +1134,23 @@ router.get('/trash', async (_req, res) => {
               t.gio_quy_chuan, t.dot_thanh_toan, t.ghi_chu,
               t.deleted_at, t.deleted_by_ma, t.deleted_by_ten,
               dt.ten_dot AS dot_ten, dt.hoc_ky AS dot_hoc_ky, dt.nam_hoc AS dot_nam_hoc,
-              d.ten_cong_viec AS dm_ten_cv
+              d.ten_cong_viec AS dm_ten_cv,
+              ${
+                hasLogCols
+                  ? "COALESCE(NULLIF(imp.email_nguoi_thuc_hien, ''), imp_u.email) AS importer_email,\n              COALESCE(NULLIF(imp.ma_nguoi_thuc_hien, ''), imp_u.ma_nhan_su) AS importer_ma_gv"
+                  : 'imp_u.email AS importer_email,\n              imp_u.ma_nhan_su AS importer_ma_gv'
+              }
        FROM thanh_toan_cong_tac_khac t
        LEFT JOIN dot_thanh_toan dt ON t.dot_id = dt.id
        LEFT JOIN dm_cong_tac_khac d ON t.ma_cong_viec = d.ma_cong_viec
+       LEFT JOIN lich_su_import_file imp ON t.import_id = imp.id
+       LEFT JOIN nguoi_dung imp_u ON imp.nguoi_import_id = imp_u.id
        WHERE t.deleted_at IS NOT NULL
        ORDER BY t.deleted_at DESC, t.id DESC
        LIMIT 1000`
     );
-    res.json({ success: true, data: rows || [] });
+    const scopedRows = (rows || []).filter((r: any) => matchesCallerTrashRow(caller, r));
+    res.json({ success: true, data: scopedRows });
   } catch (err: any) {
     console.error('Lỗi truy vấn thùng rác Công tác khác:', err);
     res.status(500).json({ success: false, message: 'Lỗi truy vấn dữ liệu đã xóa', error: err.message });
@@ -1030,7 +1340,10 @@ router.get('/upload-logs', async (req, res) => {
  * POST /api/other-duties/batch-import
  * Lưu danh sách bản ghi Công tác khác (Khảo thí, Tuyển sinh, CVHT, Khoa quản lý) vào bảng thanh_toan_cong_tac_khac
  */
-router.post('/batch-import', async (req, res) => {
+router.post(
+  '/batch-import',
+  requireAuthPermission(['ctk_kt_import', 'ctk_ts_import', 'ctk_cvht_import', 'ctk_cm_import']),
+  async (req, res) => {
   const conn = await pool.getConnection();
   try {
     const {
@@ -1603,7 +1916,10 @@ router.post('/batch-import', async (req, res) => {
  * DELETE /api/other-duties/clear
  * Xóa dữ liệu Công tác khác trong MySQL (toàn bộ hoặc theo từng mục con ?department=...&subgroup=...)
  */
-router.delete('/clear', async (req, res) => {
+router.delete(
+  '/clear',
+  requireAuthPermission(['ctk_kt_xoa', 'ctk_ts_xoa', 'ctk_cvht_xoa', 'ctk_cm_xoa']),
+  async (req, res) => {
   const conn = await pool.getConnection();
   try {
     const { department, subgroup } = req.query as Record<string, string | undefined>;
@@ -1679,7 +1995,10 @@ router.delete('/clear', async (req, res) => {
  * PUT /api/other-duties/:id
  * Chỉnh sửa trực tiếp 1 bản ghi Công tác khác (chặn sửa nếu đã duyệt DA_DUYET)
  */
-router.put('/:id', async (req, res) => {
+router.put(
+  '/:id',
+  requireAuthPermission(['ctk_kt_sua', 'ctk_ts_sua', 'ctk_cvht_sua', 'ctk_cm_sua']),
+  async (req, res) => {
   const conn = await pool.getConnection();
   try {
     const numericId = Number(String(req.params.id || '').replace(/^other-duty-/, '').trim());
@@ -1835,92 +2154,91 @@ router.put('/:id', async (req, res) => {
     await conn.beginTransaction();
     await conn.query(`UPDATE thanh_toan_cong_tac_khac SET ${setFields.join(', ')} WHERE id = ?`, setVals);
 
-    // Ghi 1 dòng nhật ký điều chỉnh mới kèm chi tiết trước -> sau của dòng bị sửa
-    try {
-      const beforeComp = dbRowToComparable(existing);
-      const afterComp: ComparableDutyRow = {
-        maGV: beforeComp.maGV,
-        hoTen: beforeComp.hoTen,
-        donVi: beforeComp.donVi,
-        maCV,
-        noiDung: String(noiDung || '').trim(),
-        soLuong: isCvht ? soSinhVien || soLuong : soLuong,
-        soTinChi,
-        lopCvht: String(lopCvht || '').trim(),
-        xepLoaiCvht: String(xepLoaiCvht || '').trim(),
-        soSinhVien,
-        soHocKyCvht,
-        diaBanTS: String(diaBanTS || '').trim(),
-        dienGiai1: String(dienGiai1 || '').trim(),
-        dienGiai2: String(dienGiai2 || '').trim(),
-        dienGiai3: String(dienGiai3 || '').trim(),
-        gioQC,
-        ghiChu: String(ghiChu || '').trim(),
-      };
-      const fieldDiffs = diffComparableRows(beforeComp, afterComp);
-      const actor = await resolveActorInfo(conn, {
-        email: body.actor_email,
-        maGV: body.actor_ma_gv,
-        name: body.actor_name,
-        unit: body.actor_unit || existing.don_vi,
-      });
-      const diffSummary = fieldDiffs.map((f) => `${f.label}: ${f.before} → ${f.after}`).join('; ');
-      const logNote = `Điều chỉnh dòng ${beforeComp.maGV} (${beforeComp.hoTen}): ${diffSummary || 'Cập nhật lại thông tin'}`;
-      const snapshotRow = dbRowToDetailSnapshot({
-        ...existing,
-        noi_dung_cong_tac: noiDung,
-        so_luong: isCvht ? soSinhVien || soLuong : soLuong,
-        so_tin_chi: soTinChi,
-        lop_cvht: lopCvht,
-        xep_loai_cvht: xepLoaiCvht,
-        so_sinh_vien: soSinhVien,
-        so_hoc_ky_cvht: soHocKyCvht,
-        dien_giai_1: dienGiai1,
-        dien_giai_2: dienGiai2,
-        dien_giai_3: dienGiai3,
-        gio_quy_chuan: gioQC,
-        ghi_chu: ghiChu,
-      });
+    // Ghi 1 dòng nhật ký điều chỉnh nguyên tử trong cùng transaction (nếu lỗi log sẽ rollback)
+    const beforeComp = dbRowToComparable(existing);
+    const afterComp: ComparableDutyRow = {
+      maGV: beforeComp.maGV,
+      hoTen: beforeComp.hoTen,
+      donVi: beforeComp.donVi,
+      maCV,
+      noiDung: String(noiDung || '').trim(),
+      soLuong: isCvht ? soSinhVien || soLuong : soLuong,
+      soTinChi,
+      lopCvht: String(lopCvht || '').trim(),
+      xepLoaiCvht: String(xepLoaiCvht || '').trim(),
+      soSinhVien,
+      soHocKyCvht,
+      diaBanTS: String(diaBanTS || '').trim(),
+      dienGiai1: String(dienGiai1 || '').trim(),
+      dienGiai2: String(dienGiai2 || '').trim(),
+      dienGiai3: String(dienGiai3 || '').trim(),
+      gioQC,
+      ghiChu: String(ghiChu || '').trim(),
+    };
+    const fieldDiffs = diffComparableRows(beforeComp, afterComp);
+    const actor = await resolveActorInfo(conn, {
+      email: body.actor_email,
+      maGV: body.actor_ma_gv,
+      name: body.actor_name,
+      unit: body.actor_unit || existing.don_vi,
+    });
+    const diffSummary = fieldDiffs.map((f) => `${f.label}: ${f.before} → ${f.after}`).join('; ');
+    const logNote = `Điều chỉnh dòng ${beforeComp.maGV} (${beforeComp.hoTen}): ${diffSummary || 'Cập nhật lại thông tin'}`;
+    const snapshotRow = dbRowToDetailSnapshot({
+      ...existing,
+      noi_dung_cong_tac: noiDung,
+      so_luong: isCvht ? soSinhVien || soLuong : soLuong,
+      so_tin_chi: soTinChi,
+      lop_cvht: lopCvht,
+      xep_loai_cvht: xepLoaiCvht,
+      so_sinh_vien: soSinhVien,
+      so_hoc_ky_cvht: soHocKyCvht,
+      dien_giai_1: dienGiai1,
+      dien_giai_2: dienGiai2,
+      dien_giai_3: dienGiai3,
+      gio_quy_chuan: gioQC,
+      ghi_chu: ghiChu,
+    });
 
-      await insertAuditLogEntry(conn, hasUploadLogCols, {
-        dotId: Number(existing.dot_id) || 1,
-        maCongViec: maCV,
-        loaiHanhDong: 'EDIT_ROW',
-        tenFile: `Dieu_chinh_${maCV}_${beforeComp.maGV}`,
-        soDong: 1,
-        tongGioQC: gioQC,
-        actor,
-        ghiChu: logNote,
-        chiTiet: [snapshotRow],
-        thayDoi: [
+    const editLogId = await insertAuditLogEntry(conn, hasUploadLogCols, {
+      dotId: Number(existing.dot_id) || 1,
+      maCongViec: maCV,
+      loaiHanhDong: 'EDIT_ROW',
+      tenFile: `Dieu_chinh_${maCV}_${beforeComp.maGV}`,
+      soDong: 1,
+      tongGioQC: gioQC,
+      actor,
+      ghiChu: logNote,
+      chiTiet: [snapshotRow],
+      thayDoi: [
+        {
+          action: 'updated',
+          maGV: beforeComp.maGV,
+          hoTen: beforeComp.hoTen,
+          donVi: beforeComp.donVi,
+          maCV,
+          fields:
+            fieldDiffs.length > 0
+              ? fieldDiffs
+              : [{ label: 'Cập nhật', before: 'Giữ nguyên giá trị', after: 'Lưu lại dòng' }],
+        },
+      ],
+      hoanTac: {
+        mode: 'edit_row',
+        updatedRows: [
           {
-            action: 'updated',
-            maGV: beforeComp.maGV,
-            hoTen: beforeComp.hoTen,
-            donVi: beforeComp.donVi,
-            maCV,
-            fields:
-              fieldDiffs.length > 0
-                ? fieldDiffs
-                : [{ label: 'Cập nhật', before: 'Giữ nguyên giá trị', after: 'Lưu lại dòng' }],
+            recordId: numericId,
+            prev: beforeComp,
+            prevDonGia: Number(existing.don_gia ?? 0) || 0,
+            prevThanhTien: Number(existing.thanh_tien ?? 0) || 0,
           },
         ],
-        hoanTac: {
-          mode: 'edit_row',
-          updatedRows: [
-            {
-              recordId: numericId,
-              prev: beforeComp,
-              prevDonGia: Number(existing.don_gia ?? 0) || 0,
-              prevThanhTien: Number(existing.thanh_tien ?? 0) || 0,
-            },
-          ],
-          insertedIds: [],
-          softDeletedIds: [],
-        },
-      });
-    } catch (logErr) {
-      console.warn('Bỏ qua ghi nhật ký chỉnh sửa dòng:', logErr);
+        insertedIds: [],
+        softDeletedIds: [],
+      },
+    });
+    if (!editLogId) {
+      throw new Error('Không thể ghi nhật ký kiểm toán chỉnh sửa dòng; đã hoàn tác thay đổi.');
     }
 
     await conn.commit();
@@ -1947,7 +2265,10 @@ router.put('/:id', async (req, res) => {
  * POST /api/other-duties/delete-records
  * Xóa các bản ghi Công tác khác theo danh sách ID được chọn (bỏ qua dòng đã duyệt)
  */
-router.post('/delete-records', async (req, res) => {
+router.post(
+  '/delete-records',
+  requireAuthPermission(['ctk_kt_xoa', 'ctk_ts_xoa', 'ctk_cvht_xoa', 'ctk_cm_xoa']),
+  async (req, res) => {
   const conn = await pool.getConnection();
   try {
     const rawIds: any[] = Array.isArray(req.body?.recordIds) ? req.body.recordIds : [];
@@ -2047,7 +2368,10 @@ router.post('/delete-records', async (req, res) => {
  * DELETE /api/other-duties/import-log/:importId
  * Thu hồi/xóa mềm toàn bộ bản ghi của 1 lượt upload theo import_id
  */
-router.delete('/import-log/:importId', async (req, res) => {
+router.delete(
+  '/import-log/:importId',
+  requireAuthPermission(['ctk_kt_xoa', 'ctk_ts_xoa', 'ctk_cvht_xoa', 'ctk_cm_xoa', 'ctk_nk_hoan_tac']),
+  async (req, res) => {
   const conn = await pool.getConnection();
   try {
     const importId = Number(req.params.importId);
@@ -2146,7 +2470,10 @@ router.delete('/import-log/:importId', async (req, res) => {
  * DELETE /api/other-duties/lecturer/:maGV
  * Xóa mềm bản ghi Công tác khác của 1 giảng viên trong MySQL & ghi nhật ký
  */
-router.delete('/lecturer/:maGV', async (req, res) => {
+router.delete(
+  '/lecturer/:maGV',
+  requireAuthPermission(['ctk_kt_xoa', 'ctk_ts_xoa', 'ctk_cvht_xoa', 'ctk_cm_xoa']),
+  async (req, res) => {
   const conn = await pool.getConnection();
   try {
     const { maGV } = req.params;
@@ -2214,9 +2541,24 @@ router.delete('/lecturer/:maGV', async (req, res) => {
 router.post('/restore', async (req, res) => {
   const conn = await pool.getConnection();
   try {
+    const caller = await resolveCallerScope(conn, req);
+    if (!caller.authenticated) {
+      return res.status(401).json({
+        success: false,
+        message: 'Vui lòng xác thực tài khoản trước khi khôi phục dữ liệu.',
+      });
+    }
+    if (caller.isGiangVien) {
+      return res.status(403).json({
+        success: false,
+        message: 'Tài khoản Giảng viên không có quyền khôi phục dữ liệu từ Thùng rác.',
+      });
+    }
+
     const {
       recordIds = [],
       logId,
+      conflictStrategy = 'block',
       actor_email,
       actor_ma_gv,
       actor_name,
@@ -2231,12 +2573,19 @@ router.post('/restore', async (req, res) => {
       return res.status(400).json({ success: false, message: 'CSDL chưa hỗ trợ xóa mềm.' });
     }
 
+    const importerJoinCols = hasUploadLogCols
+      ? "COALESCE(NULLIF(imp.email_nguoi_thuc_hien, ''), imp_u.email) AS importer_email, COALESCE(NULLIF(imp.ma_nguoi_thuc_hien, ''), imp_u.ma_nhan_su) AS importer_ma_gv"
+      : 'imp_u.email AS importer_email, imp_u.ma_nhan_su AS importer_ma_gv';
+
     let rowsToRestore: any[] = [];
     const numericLogId = Number(logId);
     if (Number.isInteger(numericLogId) && numericLogId > 0) {
       const [found]: any = await conn.query(
-        `SELECT * FROM thanh_toan_cong_tac_khac
-         WHERE deleted_at IS NOT NULL AND (delete_batch_id = ? OR import_id = ?)`,
+        `SELECT t.*, ${importerJoinCols}
+         FROM thanh_toan_cong_tac_khac t
+         LEFT JOIN lich_su_import_file imp ON t.import_id = imp.id
+         LEFT JOIN nguoi_dung imp_u ON imp.nguoi_import_id = imp_u.id
+         WHERE t.deleted_at IS NOT NULL AND (t.delete_batch_id = ? OR t.import_id = ?)`,
         [numericLogId, numericLogId]
       );
       rowsToRestore = found || [];
@@ -2251,7 +2600,11 @@ router.post('/restore', async (req, res) => {
       if (numericIds.length > 0) {
         const placeholders = numericIds.map(() => '?').join(', ');
         const [found]: any = await conn.query(
-          `SELECT * FROM thanh_toan_cong_tac_khac WHERE deleted_at IS NOT NULL AND id IN (${placeholders})`,
+          `SELECT t.*, ${importerJoinCols}
+           FROM thanh_toan_cong_tac_khac t
+           LEFT JOIN lich_su_import_file imp ON t.import_id = imp.id
+           LEFT JOIN nguoi_dung imp_u ON imp.nguoi_import_id = imp_u.id
+           WHERE t.deleted_at IS NOT NULL AND t.id IN (${placeholders})`,
           numericIds
         );
         rowsToRestore = found || [];
@@ -2266,6 +2619,16 @@ router.post('/restore', async (req, res) => {
       });
     }
 
+    // Kiểm tra phân quyền từng bản ghi chuẩn backend
+    const unauthorizedRows = rowsToRestore.filter((r: any) => !matchesCallerTrashRow(caller, r));
+    if (unauthorizedRows.length > 0) {
+      await conn.rollback();
+      return res.status(403).json({
+        success: false,
+        message: `Bạn không có quyền khôi phục ${unauthorizedRows.length} bản ghi thuộc phạm vi hoặc tài khoản khác.`,
+      });
+    }
+
     const dotIds = Array.from(new Set<number>(rowsToRestore.map((r: any) => Number(r.dot_id) || 1)));
     for (const dId of dotIds) {
       if (await isDotLocked(conn, dId)) {
@@ -2274,6 +2637,142 @@ router.post('/restore', async (req, res) => {
           success: false,
           message: 'Kỳ thanh toán đã khóa, không thể khôi phục dữ liệu.',
         });
+      }
+    }
+
+    // Kiểm tra xung đột khóa trùng với dữ liệu đang hiệu lực (deleted_at IS NULL)
+    const dutyCodes = Array.from(
+      new Set(rowsToRestore.map((r: any) => String(r.ma_cong_viec || '').trim().toUpperCase()).filter(Boolean))
+    );
+    const dotPh = dotIds.map(() => '?').join(', ');
+    const codePh = dutyCodes.length > 0 ? dutyCodes.map(() => '?').join(', ') : '?';
+    const [activeExistingRows]: any = await conn.query(
+      `SELECT * FROM thanh_toan_cong_tac_khac
+       WHERE dot_id IN (${dotPh})
+         AND ma_cong_viec IN (${codePh})
+         AND deleted_at IS NULL`,
+      [...dotIds, ...(dutyCodes.length > 0 ? dutyCodes : [''])]
+    );
+
+    const activeByKey = new Map<string, any[]>();
+    for (const ar of activeExistingRows || []) {
+      const k = `${Number(ar.dot_id) || 1}|${buildDutyMatchKey(
+        ar.ma_giang_vien,
+        ar.ma_cong_viec,
+        ar.don_vi,
+        ar.lop_cvht
+      )}`;
+      const list = activeByKey.get(k) || [];
+      list.push(ar);
+      activeByKey.set(k, list);
+    }
+
+    const conflicts: Array<{
+      trashId: number;
+      maGV: string;
+      hoTen: string;
+      donVi: string;
+      maCV: string;
+      lopCVHT?: string;
+      trashSoLuong: number;
+      trashGioQC: number;
+      activeId: number;
+      activeSoLuong: number;
+      activeGioQC: number;
+      activeApproved: boolean;
+    }> = [];
+    const conflictingTrashIds = new Set<number>();
+    const activeRowsToReplaceMap = new Map<number, any>();
+
+    for (const tr of rowsToRestore) {
+      const k = `${Number(tr.dot_id) || 1}|${buildDutyMatchKey(
+        tr.ma_giang_vien,
+        tr.ma_cong_viec,
+        tr.don_vi,
+        tr.lop_cvht
+      )}`;
+      const matches = activeByKey.get(k) || [];
+      if (matches.length > 0) {
+        const primary = matches[0];
+        const hasApproved = matches.some((m: any) => m.trang_thai_duyet === 'DA_DUYET');
+        conflictingTrashIds.add(Number(tr.id));
+        conflicts.push({
+          trashId: Number(tr.id),
+          maGV: String(tr.ma_giang_vien || ''),
+          hoTen: String(tr.ho_ten || ''),
+          donVi: String(tr.don_vi || ''),
+          maCV: String(tr.ma_cong_viec || ''),
+          lopCVHT: tr.lop_cvht || undefined,
+          trashSoLuong: Number(tr.so_luong ?? 0),
+          trashGioQC: Number(tr.gio_quy_chuan ?? 0),
+          activeId: Number(primary.id),
+          activeSoLuong: Number(primary.so_luong ?? 0),
+          activeGioQC: Number(primary.gio_quy_chuan ?? 0),
+          activeApproved: hasApproved,
+        });
+        for (const m of matches) {
+          activeRowsToReplaceMap.set(Number(m.id), m);
+        }
+      }
+    }
+
+    const strategy: 'block' | 'replace_active' | 'skip_conflicts' =
+      conflictStrategy === 'replace_active' || conflictStrategy === 'skip_conflicts'
+        ? conflictStrategy
+        : 'block';
+
+    if (conflicts.length > 0) {
+      if (strategy === 'block') {
+        await conn.rollback();
+        const approvedConflictCount = conflicts.filter((c) => c.activeApproved).length;
+        return res.status(409).json({
+          success: false,
+          code: 'RESTORE_CONFLICT',
+          conflicts,
+          approvedConflictCount,
+          message: `Phát hiện ${conflicts.length} bản ghi trong Thùng rác trùng với dữ liệu đang hiệu lực trên hệ thống (tránh tạo dòng trùng lặp).`,
+        });
+      }
+
+      if (strategy === 'replace_active') {
+        const activeList = Array.from(activeRowsToReplaceMap.values());
+        const lockedActives = activeList.filter((m: any) => m.trang_thai_duyet === 'DA_DUYET');
+        if (lockedActives.length > 0) {
+          await conn.rollback();
+          return res.status(409).json({
+            success: false,
+            code: 'RESTORE_CONFLICT_APPROVED',
+            conflicts,
+            approvedConflictCount: lockedActives.length,
+            message: `Không thể ghi đè vì có ${lockedActives.length} bản ghi đang hiệu lực đã được duyệt thanh toán (DA_DUYET).`,
+          });
+        }
+        const actorForReplace = await resolveActorInfo(conn, {
+          email: caller.email || actor_email,
+          maGV: caller.maNhanSu || actor_ma_gv,
+          name: caller.hoTen || actor_name,
+          unit: caller.donVi || actor_unit,
+        });
+        await softDeleteRowsAndLog(conn, hasUploadLogCols, hasSoftDeleteCols, {
+          rowsToDelete: activeList,
+          actor: actorForReplace,
+          loaiHanhDong: 'DELETE_ROWS',
+          tenFile: `Thay_the_khi_khoi_phuc_${activeList.length}_dong`,
+          ghiChu: `Tự động chuyển ${activeList.length} dòng trùng hiện hành vào Thùng rác trước khi khôi phục dữ liệu cũ`,
+          afterLabel: 'Bị thay khi khôi phục',
+          extraCodes: dutyCodes.join(','),
+        });
+      } else if (strategy === 'skip_conflicts') {
+        rowsToRestore = rowsToRestore.filter((r: any) => !conflictingTrashIds.has(Number(r.id)));
+        if (rowsToRestore.length === 0) {
+          await conn.rollback();
+          return res.status(409).json({
+            success: false,
+            code: 'RESTORE_CONFLICT',
+            conflicts,
+            message: 'Tất cả bản ghi được chọn đều đang trùng với dữ liệu hiệu lực nên không thể khôi phục thêm.',
+          });
+        }
       }
     }
 
@@ -2289,17 +2788,17 @@ router.post('/restore', async (req, res) => {
 
     if (restored > 0) {
       const actor = await resolveActorInfo(conn, {
-        email: actor_email,
-        maGV: actor_ma_gv,
-        name: actor_name,
-        unit: actor_unit,
+        email: caller.email || actor_email,
+        maGV: caller.maNhanSu || actor_ma_gv,
+        name: caller.hoTen || actor_name,
+        unit: caller.donVi || actor_unit,
       });
       const codes = Array.from(
         new Set(rowsToRestore.map((r: any) => String(r.ma_cong_viec || '').trim().toUpperCase()).filter(Boolean))
       ).join(',');
       const totalHours = rowsToRestore.reduce((s: number, r: any) => s + (Number(r.gio_quy_chuan) || 0), 0);
 
-      await insertAuditLogEntry(conn, hasUploadLogCols, {
+      const restoreLogId = await insertAuditLogEntry(conn, hasUploadLogCols, {
         dotId: Number(rowsToRestore[0].dot_id) || 1,
         maCongViec: codes,
         loaiHanhDong: 'RESTORE',
@@ -2307,7 +2806,9 @@ router.post('/restore', async (req, res) => {
         soDong: restored,
         tongGioQC: totalHours,
         actor,
-        ghiChu: `Khôi phục ${restored} bản ghi từ Thùng rác (${Number(totalHours.toFixed(2))} giờ QC)`,
+        ghiChu: `Khôi phục ${restored} bản ghi từ Thùng rác (${Number(totalHours.toFixed(2))} giờ QC)${
+          conflicts.length > 0 && strategy === 'skip_conflicts' ? ` · Bỏ qua ${conflicts.length} dòng trùng` : ''
+        }${conflicts.length > 0 && strategy === 'replace_active' ? ` · Đã thay ${activeRowsToReplaceMap.size} dòng trùng` : ''}`,
         chiTiet: rowsToRestore.map(dbRowToDetailSnapshot),
         thayDoi: rowsToRestore.map((r: any) => {
           const comp = dbRowToComparable(r);
@@ -2324,12 +2825,17 @@ router.post('/restore', async (req, res) => {
           };
         }),
       });
+      if (!restoreLogId) {
+        throw new Error('Không thể ghi nhật ký khôi phục; đã hoàn tác giao dịch.');
+      }
     }
 
     await conn.commit();
     res.json({
       success: true,
       restored,
+      skippedConflicts: strategy === 'skip_conflicts' ? conflicts.length : 0,
+      replacedConflicts: strategy === 'replace_active' ? activeRowsToReplaceMap.size : 0,
       message: `Đã khôi phục thành công ${restored} bản ghi trở lại hệ thống.`,
     });
   } catch (err: any) {
@@ -2343,36 +2849,156 @@ router.post('/restore', async (req, res) => {
 
 /**
  * POST /api/other-duties/purge-trash
- * Xóa vĩnh viễn các bản ghi ĐÃ XÓA MỀM (deleted_at IS NOT NULL)
+ * Chuyển sang kho lưu trữ lạnh (Archive) và dọn khỏi Thùng rác — chỉ Super Admin & kỳ chưa khóa
  */
 router.post('/purge-trash', async (req, res) => {
   const conn = await pool.getConnection();
   try {
+    const caller = await resolveCallerScope(conn, req);
+    if (!caller.authenticated) {
+      return res.status(401).json({
+        success: false,
+        message: 'Vui lòng xác thực tài khoản trước khi thao tác.',
+      });
+    }
+    if (!caller.isSuperAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Chỉ Quản trị viên hệ thống (Super Admin) mới có quyền lưu trữ & xóa khỏi Thùng rác.',
+      });
+    }
+
     const rawIds: any[] = Array.isArray(req.body?.recordIds) ? req.body.recordIds : [];
     const numericIds = Array.from(
       new Set(rawIds.map((id) => Number(id)).filter((n) => Number.isInteger(n) && n > 0))
     );
     if (numericIds.length === 0) {
-      return res.status(400).json({ success: false, message: 'Không có ID hợp lệ để xóa vĩnh viễn.' });
+      return res.status(400).json({ success: false, message: 'Không có ID hợp lệ để xóa khỏi Thùng rác.' });
     }
     const hasSoftDeleteCols = await ensureSoftDeleteColumns(conn);
+    const hasUploadLogCols = await ensureUploadLogColumns(conn);
     if (!hasSoftDeleteCols) {
       return res.status(400).json({ success: false, message: 'CSDL chưa hỗ trợ xóa mềm.' });
     }
 
+    await conn.beginTransaction();
+
     const placeholders = numericIds.map(() => '?').join(', ');
-    const [delRes]: any = await conn.query(
-      `DELETE FROM thanh_toan_cong_tac_khac WHERE id IN (${placeholders}) AND deleted_at IS NOT NULL`,
+    const [targetRows]: any = await conn.query(
+      `SELECT * FROM thanh_toan_cong_tac_khac WHERE id IN (${placeholders}) AND deleted_at IS NOT NULL`,
       numericIds
     );
+
+    if (!targetRows || targetRows.length === 0) {
+      await conn.commit();
+      return res.status(404).json({
+        success: false,
+        message: 'Không tìm thấy bản ghi đã xóa mềm nào tương ứng trong Thùng rác.',
+      });
+    }
+
+    const approvedRows = targetRows.filter((r: any) => r.trang_thai_duyet === 'DA_DUYET');
+    if (approvedRows.length > 0) {
+      await conn.rollback();
+      return res.status(403).json({
+        success: false,
+        message: `Có ${approvedRows.length} bản ghi mang trạng thái Đã duyệt (DA_DUYET); hệ thống tuyệt đối không cho phép xóa khỏi Thùng rác.`,
+      });
+    }
+
+    const dotIds = Array.from(new Set<number>(targetRows.map((r: any) => Number(r.dot_id) || 1)));
+    for (const dId of dotIds) {
+      if (await isDotLocked(conn, dId)) {
+        await conn.rollback();
+        return res.status(403).json({
+          success: false,
+          message: 'Kỳ thanh toán đã khóa sổ, không thể xóa dữ liệu khỏi Thùng rác để bảo toàn đối soát.',
+        });
+      }
+    }
+
+    const actor = await resolveActorInfo(conn, {
+      email: caller.email || req.body?.actor_email,
+      maGV: caller.maNhanSu || req.body?.actor_ma_gv,
+      name: caller.hoTen || req.body?.actor_name,
+      unit: caller.donVi || req.body?.actor_unit,
+    });
+
+    // Lưu bản sao vào Kho lưu trữ lạnh (thanh_toan_cong_tac_khac_archive) trước khi xóa khỏi bảng chính
+    const archiveReady = await ensureArchiveTable(conn);
+    if (!archiveReady) {
+      throw new Error('Không thể khởi tạo bảng lưu trữ lịch sử (Archive).');
+    }
+
+    const [srcCols]: any = await conn.query('SHOW COLUMNS FROM thanh_toan_cong_tac_khac');
+    const colNames = (srcCols || []).map((c: any) => `\`${String(c.Field)}\``);
+    const targetIds = targetRows.map((r: any) => Number(r.id));
+    const targetPh = targetIds.map(() => '?').join(', ');
+
+    await conn.query(
+      `INSERT INTO thanh_toan_cong_tac_khac_archive (${colNames.join(', ')}, archived_at, archived_by_ma, archived_by_ten, archive_reason)
+       SELECT ${colNames.join(', ')}, NOW(), ?, ?, ?
+       FROM thanh_toan_cong_tac_khac
+       WHERE id IN (${targetPh}) AND deleted_at IS NOT NULL
+       ON DUPLICATE KEY UPDATE
+         archived_at = VALUES(archived_at),
+         archived_by_ma = VALUES(archived_by_ma),
+         archived_by_ten = VALUES(archived_by_ten),
+         archive_reason = VALUES(archive_reason)`,
+      [actor.maNguoi || null, actor.tenNguoi || null, 'PURGE_TRASH', ...targetIds]
+    );
+
+    const codes = Array.from(
+      new Set(targetRows.map((r: any) => String(r.ma_cong_viec || '').trim().toUpperCase()).filter(Boolean))
+    ).join(',');
+    const totalHours = targetRows.reduce((s: number, r: any) => s + (Number(r.gio_quy_chuan) || 0), 0);
+
+    const logId = await insertAuditLogEntry(conn, hasUploadLogCols, {
+      dotId: Number(targetRows[0].dot_id) || 1,
+      maCongViec: codes,
+      loaiHanhDong: 'DELETE_LOG',
+      tenFile: `Luu_tru_Archive_${targetRows.length}_dong`,
+      soDong: targetRows.length,
+      tongGioQC: totalHours,
+      actor,
+      ghiChu: `Chuyển ${targetRows.length} bản ghi từ Thùng rác sang Kho lưu trữ lạnh (Archive) và dọn khỏi bảng chính (${Number(totalHours.toFixed(2))} giờ QC)`,
+      chiTiet: targetRows.map(dbRowToDetailSnapshot),
+      thayDoi: targetRows.map((r: any) => {
+        const comp = dbRowToComparable(r);
+        return {
+          action: 'deleted',
+          maGV: comp.maGV,
+          hoTen: comp.hoTen,
+          donVi: comp.donVi,
+          maCV: comp.maCV,
+          fields: [
+            { label: 'Thùng rác → Archive', before: fmtNumDiff(comp.soLuong), after: 'Đã lưu trữ lạnh' },
+            { label: 'Giờ QC', before: fmtNumDiff(comp.gioQC), after: 'Đã lưu trữ' },
+          ],
+        };
+      }),
+    });
+    if (!logId) {
+      throw new Error('Không thể ghi nhật ký kiểm toán khi dọn Thùng rác.');
+    }
+
+    const [delRes]: any = await conn.query(
+      `DELETE FROM thanh_toan_cong_tac_khac WHERE id IN (${targetPh}) AND deleted_at IS NOT NULL`,
+      targetIds
+    );
     const purged = Number(delRes?.affectedRows || 0);
+
+    await conn.commit();
+
     res.json({
       success: true,
       purged,
-      message: `Đã xóa vĩnh viễn ${purged} bản ghi khỏi Thùng rác.`,
+      archived: purged,
+      message: `Đã lưu trữ lạnh ${purged} bản ghi vào Archive và dọn khỏi Thùng rác.`,
     });
   } catch (err: any) {
-    console.error('Lỗi khi xóa vĩnh viễn từ Thùng rác:', err);
+    await conn.rollback().catch(() => {});
+    console.error('Lỗi khi lưu trữ & dọn Thùng rác:', err);
     res.status(500).json({ success: false, message: err.message });
   } finally {
     conn.release();
@@ -2383,7 +3009,10 @@ router.post('/purge-trash', async (req, res) => {
  * POST /api/other-duties/rollback-log/:logId
  * Hoàn tác 1 lượt Ghi đè / Import điều chỉnh / Chỉnh sửa dòng về trạng thái Trước đó
  */
-router.post('/rollback-log/:logId', async (req, res) => {
+router.post(
+  '/rollback-log/:logId',
+  requireAuthPermission(['ctk_nk_hoan_tac', 'ctk_nk_khoi_phuc']),
+  async (req, res) => {
   const conn = await pool.getConnection();
   try {
     const logId = Number(req.params.logId);

@@ -24,9 +24,16 @@ import { createStyledWorksheet, saveWorkbookToFile, TemplateColumn } from '../ut
 import { RoleGroupPermission } from '../types';
 import { FULL_PERSONNEL_245 } from '../data/fullPersonnel245';
 import { useConfirmDelete } from '../context/ConfirmDialogContext';
+import { getClientAuthHeaders } from '../utils/authHeaders';
+import {
+  ALL_CANONICAL_PERMISSION_IDS,
+  getDefaultDisabledPermissionsForRole,
+  normalizePermissionIdList,
+  PERMISSION_MODULES,
+} from '../data/permissionCatalog';
+import { EffectiveUserScope, hasPermission } from '../utils/rolePermissions';
 import {
   IconGiangDay,
-  IconNghienCuuKH,
   IconNgoaiGio,
   IconThanhToanGroup,
   IconTraCuuGroup,
@@ -67,262 +74,32 @@ interface RoleItem {
   disabledPermissions: string[];
 }
 
-// Danh mục chức năng & quyền hạn chuẩn xác theo 7 phân hệ module của Hệ thống Thanh toán Thù lao & Giờ giảng TDU
-const MODULE_CATALOG: ModulePermissionCatalog[] = [
-  {
-    id: 'thanh_toan_gio_giang',
-    name: 'Thanh toán giờ giảng',
-    icon: <IconGiangDay size={18} />,
-    sections: [
-      {
-        id: 'sec_gio_giang_ke_khai',
-        title: 'Kê khai & Quản lý dữ liệu giờ giảng (Lý thuyết & Thực hành)',
-        items: [
-          { id: 'gg_xem_ds', label: 'Thanh toán giờ giảng - Xem danh sách kê khai giờ giảng toàn trường', enabled: true },
-          { id: 'gg_xem_chi_tiet', label: 'Thanh toán giờ giảng - Xem chi tiết bảng kê giờ giảng chuẩn theo giảng viên', enabled: true },
-          { id: 'gg_them_moi', label: 'Thanh toán giờ giảng - Thêm mới bản ghi giờ giảng', enabled: true },
-          { id: 'gg_tai_mau', label: 'Thanh toán giờ giảng - Tải file mẫu trống Excel chuẩn Phòng Đào tạo', enabled: true },
-          { id: 'gg_import_excel', label: 'Thanh toán giờ giảng - Nhập dữ liệu từ file Excel (Import mới)', enabled: true },
-          { id: 'gg_import_bo_sung', label: 'Thanh toán giờ giảng - Nhập bổ sung dữ liệu từ Excel', enabled: true },
-          { id: 'gg_sua', label: 'Thanh toán giờ giảng - Chỉnh sửa hệ số lớp, số tiết, giờ quy chuẩn và thù lao', enabled: true },
-          { id: 'gg_xoa', label: 'Thanh toán giờ giảng - Xóa bản ghi giờ giảng', enabled: true },
-          { id: 'gg_export', label: 'Thanh toán giờ giảng - Xuất dữ liệu bảng kê ra Excel', enabled: true },
-          { id: 'gg_khoa_ky', label: 'Thanh toán giờ giảng - Khóa / Mở khóa kỳ đối soát giờ giảng', enabled: true },
-          { id: 'gg_duyet_dinh_chinh', label: 'Thanh toán giờ giảng - Phê duyệt đề xuất điều chỉnh & Cập nhật Version mới', enabled: true },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'nghien_cuu_khoa_hoc',
-    name: 'Nghiên cứu khoa học',
-    icon: <IconNghienCuuKH size={18} />,
-    sections: [
-      {
-        id: 'sec_nckh_bai_bao',
-        title: '1. Bài báo khoa học (ISI/Scopus, Tạp chí chuyên ngành, Kỷ yếu)',
-        items: [
-          { id: 'nckh_bb_xem_ds', label: 'Bài báo - Xem danh sách bài báo khoa học', enabled: true },
-          { id: 'nckh_bb_xem_chi_tiet', label: 'Bài báo - Xem chi tiết bài báo & danh sách đồng tác giả', enabled: true },
-          { id: 'nckh_bb_them_moi', label: 'Bài báo - Thêm mới bài báo khoa học', enabled: true },
-          { id: 'nckh_bb_import_excel', label: 'Bài báo - Nhập danh sách bài báo từ file Excel', enabled: true },
-          { id: 'nckh_bb_sua', label: 'Bài báo - Chỉnh sửa thông tin bài báo, xếp loại & số giờ QC', enabled: true },
-          { id: 'nckh_bb_xoa', label: 'Bài báo - Xóa bài báo khoa học', enabled: true },
-          { id: 'nckh_bb_export', label: 'Bài báo - Xuất danh sách bài báo ra Excel', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_nckh_seminar',
-        title: '2. Seminar học thuật (Hội thảo khoa học, Tọa đàm, Báo cáo chuyên đề)',
-        items: [
-          { id: 'nckh_sm_xem_ds', label: 'Seminar - Xem danh sách báo cáo seminar học thuật', enabled: true },
-          { id: 'nckh_sm_xem_chi_tiet', label: 'Seminar - Xem chi tiết chuyên đề seminar & đơn vị tổ chức', enabled: true },
-          { id: 'nckh_sm_them_moi', label: 'Seminar - Thêm mới buổi báo cáo seminar', enabled: true },
-          { id: 'nckh_sm_import_excel', label: 'Seminar - Nhập danh sách seminar từ file Excel', enabled: true },
-          { id: 'nckh_sm_sua', label: 'Seminar - Chỉnh sửa nội dung, số giờ và thù lao seminar', enabled: true },
-          { id: 'nckh_sm_xoa', label: 'Seminar - Xóa bản ghi seminar', enabled: true },
-          { id: 'nckh_sm_export', label: 'Seminar - Xuất danh sách seminar ra Excel', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_nckh_de_tai',
-        title: '3. Nghiên cứu khoa học & Giáo trình (Đề tài các cấp, Luận văn, Sách)',
-        items: [
-          { id: 'nckh_dt_xem_ds', label: 'Đề tài NCKH - Xem danh sách đề tài NCKH, luận văn, giáo trình', enabled: true },
-          { id: 'nckh_dt_xem_bang_ke', label: 'Đề tài NCKH - Xem chi tiết biểu mẫu thống kê NCKH chuẩn', enabled: true },
-          { id: 'nckh_dt_them_moi', label: 'Đề tài NCKH - Thêm mới đề tài NCKH / biên soạn giáo trình', enabled: true },
-          { id: 'nckh_dt_import_excel', label: 'Đề tài NCKH - Nhập liệu đề tài NCKH từ file Excel', enabled: true },
-          { id: 'nckh_dt_sua', label: 'Đề tài NCKH - Cập nhật tiến độ nghiệm thu, định mức và giờ QC', enabled: true },
-          { id: 'nckh_dt_xoa', label: 'Đề tài NCKH - Xóa bản ghi đề tài NCKH', enabled: true },
-          { id: 'nckh_dt_export', label: 'Đề tài NCKH - Xuất biểu mẫu thống kê NCKH ra Excel', enabled: true },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'cong_tac_khac',
-    name: 'Công tác khác',
-    icon: <IconNgoaiGio size={18} />,
-    sections: [
-      {
-        id: 'sec_ctk_khao_thi',
-        title: 'Coi thi, chấm thi, ra đề kết thúc học phần (TT Khảo thí)',
-        items: [
-          { id: 'kt_xem_ds', label: 'Khảo thí - Xem danh sách kê khai coi thi, chấm thi, ra đề', enabled: true },
-          { id: 'kt_xem_chi_tiet', label: 'Khảo thí - Xem chi tiết công việc khảo thí của giảng viên', enabled: true },
-          { id: 'kt_them_moi', label: 'Khảo thí - Thêm mới nhiệm vụ ra đề, coi thi, chấm thi', enabled: true },
-          { id: 'kt_tai_mau', label: 'Khảo thí - Tải mẫu trống Excel Trung tâm Khảo thí', enabled: true },
-          { id: 'kt_import_excel', label: 'Khảo thí - Nhập liệu từ file Excel Khảo thí', enabled: true },
-          { id: 'kt_sua', label: 'Khảo thí - Chỉnh sửa số lượng bài/đề/ca thi và giờ quy đổi', enabled: true },
-          { id: 'kt_xoa', label: 'Khảo thí - Xóa bản ghi khảo thí', enabled: true },
-          { id: 'kt_export', label: 'Khảo thí - Xuất dữ liệu khảo thí ra Excel', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_ctk_tuyen_sinh',
-        title: 'Công tác tuyển sinh & Tư vấn hướng nghiệp (P. Tuyển sinh & TT)',
-        items: [
-          { id: 'ts_xem_ds', label: 'Tuyển sinh - Xem danh sách kê khai công tác tuyển sinh', enabled: true },
-          { id: 'ts_them_moi', label: 'Tuyển sinh - Thêm mới đợt công tác tuyển sinh, tư vấn', enabled: true },
-          { id: 'ts_import_excel', label: 'Tuyển sinh - Nhập liệu từ Excel Phòng Tuyển sinh', enabled: true },
-          { id: 'ts_sua', label: 'Tuyển sinh - Chỉnh sửa số ngày công tác và tiết quy đổi', enabled: true },
-          { id: 'ts_xoa', label: 'Tuyển sinh - Xóa bản ghi tuyển sinh', enabled: true },
-          { id: 'ts_export', label: 'Tuyển sinh - Xuất dữ liệu tuyển sinh ra Excel', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_ctk_cvht',
-        title: 'Cố vấn học tập (P. CTSV & Đào tạo)',
-        items: [
-          { id: 'cvht_xem_ds', label: 'Cố vấn học tập - Xem danh sách phân công cố vấn học tập', enabled: true },
-          { id: 'cvht_nhap_lieu', label: 'Cố vấn học tập - Thêm mới / Import danh sách CVHT từ Excel', enabled: true },
-          { id: 'cvht_sua_xoa', label: 'Cố vấn học tập - Chỉnh sửa lớp phụ trách và số tiết quy chuẩn', enabled: true },
-          { id: 'cvht_export', label: 'Cố vấn học tập - Xuất danh sách CVHT ra Excel', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_ctk_chuyen_mon',
-        title: 'Nhiệm vụ chuyên môn khác (HĐKH, Thanh tra, Kiểm định, Kiêm nhiệm - 40+ mục)',
-        items: [
-          { id: 'ctk_xem_ds', label: 'Công tác khác - Xem danh mục nhiệm vụ kiêm nhiệm, thanh tra, hội đồng', enabled: true },
-          { id: 'ctk_nhap_lieu', label: 'Công tác khác - Thêm mới / Import nhiệm vụ chuyên môn từ Excel', enabled: true },
-          { id: 'ctk_sua', label: 'Công tác khác - Chỉnh sửa nội dung, số giờ và thù lao nhiệm vụ', enabled: true },
-          { id: 'ctk_xoa', label: 'Công tác khác - Xóa bản ghi công tác khác', enabled: true },
-          { id: 'ctk_export', label: 'Công tác khác - Xuất bảng kê công tác khác ra Excel', enabled: true },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'thanh_toan',
-    name: 'Thanh toán',
-    icon: <IconThanhToanGroup size={18} />,
-    sections: [
-      {
-        id: 'sec_tt_quan_ly',
-        title: 'Quản lý thanh toán tổng hợp toàn trường (Giờ giảng, NCKH, Công tác khác)',
-        items: [
-          { id: 'tt_xem_tong_hop', label: 'Quản lý thanh toán - Xem bảng tổng hợp thanh toán toàn trường', enabled: true },
-          { id: 'tt_xem_chi_tiet_gv', label: 'Quản lý thanh toán - Xem chi tiết bảng kê 3 nguồn của từng giảng viên', enabled: true },
-          { id: 'tt_kiem_tra_thue', label: 'Quản lý thanh toán - Đối soát khấu trừ thuế TNCN 10% và thực nhận', enabled: true },
-          { id: 'tt_chot_so_lieu', label: 'Quản lý thanh toán - Chốt số liệu chuyển Phòng Kế hoạch - Tài chính', enabled: true },
-          { id: 'tt_export_tong', label: 'Quản lý thanh toán - Xuất file Excel tổng hợp thanh toán toàn trường', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_tt_chi_tra',
-        title: 'Chi trả tài chính & Lệnh Ủy nhiệm chi (UNC)',
-        items: [
-          { id: 'tc_xem_ds_chi', label: 'Chi trả tài chính - Xem danh sách giảng viên đủ điều kiện chi trả', enabled: true },
-          { id: 'tc_lap_lenh_unc', label: 'Chi trả tài chính - Khởi tạo lô thanh toán & Lập lệnh Ủy nhiệm chi (UNC)', enabled: true },
-          { id: 'tc_xac_nhan_da_chi', label: 'Chi trả tài chính - Xác nhận đã giải ngân qua ngân hàng', enabled: true },
-          { id: 'tc_xuat_unc_excel', label: 'Chi trả tài chính - Xuất bảng kê chuyển khoản ngân hàng & Thuế TNCN', enabled: true },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'tra_cuu_phan_hoi',
-    name: 'Tra cứu phản hồi',
-    icon: <IconTraCuuGroup size={18} />,
-    sections: [
-      {
-        id: 'sec_tc_gv',
-        title: 'Giảng viên tra cứu & Xác nhận khối lượng cá nhân (3 tab: Giờ giảng, NCKH, Công tác khác)',
-        items: [
-          { id: 'tc_gv_xem', label: 'Giảng viên tra cứu - Xem bảng thống kê thù lao cá nhân 3 tab', enabled: true },
-          { id: 'tc_gv_xac_nhan_muc', label: 'Giảng viên tra cứu - Đồng ý xác nhận số liệu từng tab cụ thể', enabled: true },
-          { id: 'tc_gv_xac_nhan_all', label: 'Giảng viên tra cứu - Đồng ý xác nhận toàn bộ (3/3 mục) thù lao học kỳ', enabled: true },
-          { id: 'tc_gv_in_phieu', label: 'Giảng viên tra cứu - In phiếu xác nhận thù lao cá nhân', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_ph_gv',
-        title: 'Phản hồi của Giảng viên & Giải trình đối soát',
-        items: [
-          { id: 'ph_gui_moi', label: 'Phản hồi - Giảng viên gửi phản hồi / khiếu nại sai lệch số liệu', enabled: true },
-          { id: 'ph_xem_ds', label: 'Phản hồi - Xem danh sách phản hồi toàn trường', enabled: true },
-          { id: 'ph_xu_ly_dinh_chinh', label: 'Phản hồi - Phê duyệt phản hồi & Đề xuất điều chỉnh số liệu (Cập nhật Version)', enabled: true },
-          { id: 'ph_tu_choi', label: 'Phản hồi - Từ chối phản hồi kèm lý do giải trình', enabled: true },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'bao_cao',
-    name: 'Báo cáo',
-    icon: <IconBaoCaoGroup size={18} />,
-    sections: [
-      {
-        id: 'sec_bc_thong_ke',
-        title: 'Báo cáo thống kê tổng hợp',
-        items: [
-          { id: 'bc_xem_thong_ke', label: 'Báo cáo thống kê - Xem biểu đồ & báo cáo tổng hợp theo Khoa / Viện / Đơn vị', enabled: true },
-          { id: 'bc_xem_so_sanh', label: 'Báo cáo thống kê - Xem báo cáo phân tích và so sánh các kỳ thanh toán', enabled: true },
-          { id: 'bc_xuat_phu_luc', label: 'Báo cáo thống kê - Xuất các biểu mẫu phụ lục báo cáo ra file Excel', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_bb_nghiem_thu',
-        title: 'Biên bản nghiệm thu số hóa',
-        items: [
-          { id: 'bb_lap_bien_ban', label: 'Biên bản nghiệm thu - Khởi tạo và đóng gói dữ liệu nghiệm thu số hóa', enabled: true },
-          { id: 'bb_ky_so_duyet', label: 'Biên bản nghiệm thu - Ký số phê duyệt biên bản nghiệm thu cấp Trường', enabled: true },
-          { id: 'bb_in_xuat_pdf', label: 'Biên bản nghiệm thu - In ấn và xuất biên bản nghiệm thu chuẩn TDU (PDF/Excel)', enabled: true },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'he_thong',
-    name: 'Hệ thống',
-    icon: <IconHeThong size={18} />,
-    sections: [
-      {
-        id: 'sec_ht_nguoi_dung',
-        title: 'Người dùng & Hồ sơ cán bộ giảng viên (20 cột chuẩn TDU)',
-        items: [
-          { id: 'nd_xem_ds', label: 'Người dùng - Xem danh sách cán bộ giảng viên (Học hàm, Học vị, HĐLĐ, Kiêm nhiệm)', enabled: true },
-          { id: 'nd_xem_chi_tiet', label: 'Người dùng - Xem chi tiết hồ sơ nhân sự trên giao diện', enabled: true },
-          { id: 'nd_them_moi', label: 'Người dùng - Thêm mới hồ sơ cán bộ giảng viên', enabled: true },
-          { id: 'nd_chinh_sua', label: 'Người dùng - Chỉnh sửa thông tin học hàm, học vị, chứng chỉ, kiêm nhiệm', enabled: true },
-          { id: 'nd_xoa', label: 'Người dùng - Xóa hồ sơ cán bộ giảng viên khỏi hệ thống', enabled: true },
-          { id: 'nd_export_excel', label: 'Người dùng - Xuất danh sách nhân sự ra file Excel', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_ht_phan_quyen',
-        title: 'Vai trò & Phân quyền theo group',
-        items: [
-          { id: 'ht_vai_tro_xem', label: 'Vai trò phân quyền - Xem danh sách vai trò hệ thống', enabled: true },
-          { id: 'ht_vai_tro_them_sua', label: 'Vai trò phân quyền - Thêm mới, chỉnh sửa thông tin vai trò', enabled: true },
-          { id: 'ht_phan_quyen_toggle', label: 'Vai trò phân quyền - Bật / tắt phân quyền theo từng module & chức năng', enabled: true },
-          { id: 'ht_phan_cong_thanh_vien', label: 'Vai trò phân quyền - Thêm / xóa cán bộ giảng viên vào nhóm vai trò', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_ht_cau_hinh',
-        title: 'Cấu hình hệ thống & Định mức',
-        items: [
-          { id: 'ht_cau_hinh_don_gia', label: 'Hệ thống - Cấu hình đơn giá tiết chuẩn, hệ số học hàm/học vị, hệ số lớp đông', enabled: true },
-          { id: 'ht_cau_hinh_dinh_muc', label: 'Hệ thống - Cấu hình định mức giờ chuẩn giảng dạy & định mức NCKH', enabled: true },
-        ],
-      },
-      {
-        id: 'sec_ht_nhat_ky',
-        title: 'Nhật ký hệ thống (Audit Logs)',
-        items: [
-          { id: 'ht_nhat_ky_xem', label: 'Nhật ký hệ thống - Xem và tra cứu lịch sử truy cập & thao tác dữ liệu', enabled: true },
-          { id: 'ht_nhat_ky_xuat', label: 'Nhật ký hệ thống - Xuất báo cáo nhật ký truy cập ra Excel', enabled: true },
-        ],
-      },
-    ],
-  },
-];
+const MODULE_ICON_MAP: Record<string, React.ReactNode> = {
+  thanh_toan_gio_giang: <IconGiangDay size={18} />,
+  cong_tac_khac: <IconNgoaiGio size={18} />,
+  thanh_toan: <IconThanhToanGroup size={18} />,
+  tra_cuu_phan_hoi: <IconTraCuuGroup size={18} />,
+  bao_cao: <IconBaoCaoGroup size={18} />,
+  he_thong: <IconHeThong size={18} />,
+};
 
-const ALL_PERMISSION_IDS = MODULE_CATALOG.flatMap((m) =>
-  m.sections.flatMap((s) => s.items.map((i) => i.id))
-);
+// Danh mục chức năng & quyền hạn đồng bộ 1-1 với bảng quyen_han của CSDL
+const MODULE_CATALOG: ModulePermissionCatalog[] = PERMISSION_MODULES.map((m) => ({
+  id: m.id,
+  name: m.name,
+  icon: MODULE_ICON_MAP[m.id] || <IconHeThong size={18} />,
+  sections: m.sections.map((s) => ({
+    id: s.id,
+    title: s.title,
+    items: s.items.map((it) => ({
+      id: it.id,
+      label: it.label,
+      enabled: true,
+    })),
+  })),
+}));
+
+const ALL_PERMISSION_IDS = ALL_CANONICAL_PERMISSION_IDS;
 
 // Danh sách cấu hình các vai trò chuẩn hệ thống TDU:
 // 1. Quản trị viên hệ thống (nằm ở trên cùng, chứa mnlong)
@@ -617,27 +394,7 @@ export const buildInitialRoles = (): RoleItem[] => {
   } catch {}
 
   return SYSTEM_ROLES_CONFIG.map((cfg) => {
-    let disabled: string[] = [];
-
-    if (cfg.id === 'quan_tri_vien_he_thong' || cfg.id === 'phong_cong_nghe_thong_tin') {
-      disabled = [];
-    } else if (cfg.id === 'phong_quan_ly_dao_tao') {
-      disabled = ALL_PERMISSION_IDS.filter(
-        (id) => !id.startsWith('gg_') && id !== 'ph_xem_ds' && id !== 'ph_xu_ly_dinh_chinh' && id !== 'ph_tu_choi'
-      );
-    } else if (cfg.id === 'phong_qlkh_htqt') {
-      disabled = ALL_PERMISSION_IDS.filter(
-        (id) => !id.startsWith('nckh_') && id !== 'ph_xem_ds' && id !== 'ph_xu_ly_dinh_chinh' && id !== 'ph_tu_choi'
-      );
-    } else if (cfg.id === 'giang_vien') {
-      disabled = ALL_PERMISSION_IDS.filter((id) => !id.startsWith('tc_gv_') && id !== 'ph_gui_moi');
-    } else if (cfg.id === 'phong_tai_chinh_ke_hoach') {
-      disabled = ALL_PERMISSION_IDS.filter((id) => id.startsWith('nd_') || id.startsWith('ht_'));
-    } else if (cfg.name.toLowerCase().startsWith('khoa')) {
-      disabled = ALL_PERMISSION_IDS.filter((id) => !id.startsWith('tc_gv_') && id !== 'ph_gui_moi');
-    } else {
-      disabled = [...ALL_PERMISSION_IDS];
-    }
+    const disabled = getDefaultDisabledPermissionsForRole(cfg.code, cfg.name);
 
     return {
       id: cfg.id,
@@ -673,15 +430,33 @@ const DEFAULT_STAFF_CANDIDATES: StaffCandidate[] = FULL_PERSONNEL_245.map((p) =>
   chucVu: p.chucVu,
 }));
 
-export const SystemRoleGroupPage: React.FC = () => {
+interface SystemRoleGroupPageProps {
+  scope?: EffectiveUserScope;
+}
+
+const getRoleApiKey = (role?: Pick<RoleItem, 'id' | 'code'>): string =>
+  encodeURIComponent(role?.code || role?.id || '');
+
+const broadcastRolesUpdated = () => {
+  try {
+    window.dispatchEvent(new Event('tdu-roles-updated'));
+  } catch {}
+};
+
+export const SystemRoleGroupPage: React.FC<SystemRoleGroupPageProps> = ({ scope }) => {
   const { confirmDelete } = useConfirmDelete();
+  const canCreateOrEditRole = !scope || hasPermission(scope, 'ht_pq_tao_vai_tro');
+  const canTogglePerms = !scope || hasPermission(scope, 'ht_pq_gan_quyen');
+  const canAddMember = !scope || hasPermission(scope, 'ht_pq_them_thanh_vien');
+  const canRemoveMember = !scope || hasPermission(scope, 'ht_pq_xoa_thanh_vien');
+
   const [roles, setRoles] = useState<RoleItem[]>(() => {
     try {
       const cached = localStorage.getItem('tdu_roles_state_v3');
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // 1. Chuẩn hóa các vai trò mặc định
+          // 1. Chuẩn hóa các vai trò mặc định & di trú mã quyền cũ -> mã chuẩn DB
           const initialMapped = INITIAL_ROLES.map((initRole) => {
             const found = parsed.find(
               (p: any) =>
@@ -691,6 +466,9 @@ export const SystemRoleGroupPage: React.FC = () => {
                 p.name?.toLowerCase() === initRole.name?.toLowerCase()
             );
             if (!found) return initRole;
+            const migratedDisabled = normalizePermissionIdList(
+              Array.isArray(found.disabledPermissions) ? found.disabledPermissions : initRole.disabledPermissions
+            );
             return {
               ...initRole,
               ...found,
@@ -699,13 +477,11 @@ export const SystemRoleGroupPage: React.FC = () => {
               badgeBg: found.badgeBg || initRole.badgeBg || '#eff6ff',
               badgeText: found.badgeText || initRole.badgeText || '#2563eb',
               members: Array.isArray(found.members) ? found.members : initRole.members || [],
-              disabledPermissions: Array.isArray(found.disabledPermissions)
-                ? found.disabledPermissions
-                : initRole.disabledPermissions || [],
+              disabledPermissions: migratedDisabled,
             };
           });
 
-          // 2. Bảo toàn tất cả các vai trò bổ sung (custom roles / DB roles như "Mới")
+          // 2. Bảo toàn tất cả các vai trò bổ sung (custom roles / DB roles)
           const initCodes = new Set(INITIAL_ROLES.map((r) => r.code?.toLowerCase()));
           const initIds = new Set(INITIAL_ROLES.map((r) => String(r.id)));
           const extraRoles: RoleItem[] = parsed
@@ -724,7 +500,9 @@ export const SystemRoleGroupPage: React.FC = () => {
               badgeText: p.badgeText || '#2563eb',
               description: p.description || '',
               members: Array.isArray(p.members) ? p.members : [],
-              disabledPermissions: Array.isArray(p.disabledPermissions) ? p.disabledPermissions : [],
+              disabledPermissions: normalizePermissionIdList(
+                Array.isArray(p.disabledPermissions) ? p.disabledPermissions : []
+              ),
             }));
 
           return [...initialMapped, ...extraRoles];
@@ -734,8 +512,29 @@ export const SystemRoleGroupPage: React.FC = () => {
     return INITIAL_ROLES;
   });
 
-  // Fetch danh sách vai trò và thành viên thực tế từ CSDL MySQL qua API
+  const [dbUsers, setDbUsers] = useState<StaffCandidate[]>([]);
+
+  // Fetch danh sách vai trò, thành viên và người dùng thực tế từ CSDL MySQL qua API
   useEffect(() => {
+    fetch('/api/users')
+      .then((res) => res.json())
+      .then((json) => {
+        if (json?.success && Array.isArray(json.data)) {
+          const mapped: StaffCandidate[] = json.data
+            .filter((u: any) => u?.hoTen && (u?.maNhanSu || u?.email))
+            .map((u: any, idx: number) => ({
+              id: `db-${u.id || idx}`,
+              name: String(u.hoTen || '').trim(),
+              code: String(u.maNhanSu || '').trim(),
+              unit: String(u.donVi || 'Trường Đại học Tây Đô').trim(),
+              email: String(u.email || '').trim(),
+              chucVu: String(u.chucVu || 'Cán bộ').trim(),
+            }));
+          setDbUsers(mapped);
+        }
+      })
+      .catch(() => {});
+
     fetch('/api/roles')
       .then((res) => res.json())
       .then((data) => {
@@ -753,18 +552,19 @@ export const SystemRoleGroupPage: React.FC = () => {
                 const apiMembers = Array.isArray(fromApi.members) ? fromApi.members : [];
                 const apiCodes = new Set(apiMembers.map((m: any) => m.code?.toLowerCase()));
                 const localExtra = (r.members || []).filter((m) => !apiCodes.has(m.code?.toLowerCase()));
+
+                let nextDisabled = Array.isArray(r.disabledPermissions) ? r.disabledPermissions : [];
+                if (fromApi.hasSavedPermissions && Array.isArray(fromApi.disabledPermissions)) {
+                  nextDisabled = normalizePermissionIdList(fromApi.disabledPermissions);
+                }
+
                 return {
                   ...r,
                   name: fromApi.name || r.name,
                   description: fromApi.description || r.description,
                   dotColor: fromApi.dotColor || r.dotColor,
                   members: [...apiMembers, ...localExtra],
-                  disabledPermissions:
-                    Array.isArray(fromApi.disabledPermissions) && fromApi.disabledPermissions.length > 0
-                      ? fromApi.disabledPermissions
-                      : Array.isArray(r.disabledPermissions)
-                      ? r.disabledPermissions
-                      : [],
+                  disabledPermissions: nextDisabled,
                 };
               }
               return {
@@ -774,7 +574,7 @@ export const SystemRoleGroupPage: React.FC = () => {
               };
             });
 
-            // 2. Tự động thêm TẤT CẢ các vai trò mới từ CSDL MySQL (như vai trò "Mới" hoặc vai trò do tài khoản khác tạo)
+            // 2. Tự động thêm TẤT CẢ các vai trò mới từ CSDL MySQL
             data.data.forEach((d: any) => {
               const alreadyExists = merged.some(
                 (m) =>
@@ -792,7 +592,9 @@ export const SystemRoleGroupPage: React.FC = () => {
                   badgeBg: d.badgeBg || '#eff6ff',
                   badgeText: d.badgeText || d.dotColor || '#2563eb',
                   members: Array.isArray(d.members) ? d.members : [],
-                  disabledPermissions: Array.isArray(d.disabledPermissions) ? d.disabledPermissions : [],
+                  disabledPermissions: d.hasSavedPermissions
+                    ? normalizePermissionIdList(Array.isArray(d.disabledPermissions) ? d.disabledPermissions : [])
+                    : getDefaultDisabledPermissionsForRole(d.code, d.name),
                 });
               }
             });
@@ -802,6 +604,7 @@ export const SystemRoleGroupPage: React.FC = () => {
             } catch {}
             return merged;
           });
+          broadcastRolesUpdated();
         }
       })
       .catch((err) => {
@@ -816,8 +619,19 @@ export const SystemRoleGroupPage: React.FC = () => {
   const [moduleSearch, setModuleSearch] = useState<string>('');
   const [roleMemberSearch, setRoleMemberSearch] = useState<string>('');
   const [savedToast, setSavedToast] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string>('Đã lưu thay đổi phân quyền!');
+  const [toastIsError, setToastIsError] = useState<boolean>(false);
+  const [dirtyRoleKeys, setDirtyRoleKeys] = useState<Record<string, boolean>>({});
+  const [isSavingPerms, setIsSavingPerms] = useState<boolean>(false);
   const [isAddRoleOpen, setIsAddRoleOpen] = useState<boolean>(false);
   const [newRoleName, setNewRoleName] = useState<string>('');
+
+  const showToast = (message: string, isError = false) => {
+    setToastMessage(message);
+    setToastIsError(isError);
+    setSavedToast(true);
+    setTimeout(() => setSavedToast(false), 3000);
+  };
 
   // State cho Modal Import vai trò từ Excel
   const [isImportRoleModalOpen, setIsImportRoleModalOpen] = useState<boolean>(false);
@@ -871,6 +685,7 @@ export const SystemRoleGroupPage: React.FC = () => {
 
   // Toggle single permission
   const handleTogglePerm = (permId: string) => {
+    if (!canTogglePerms) return;
     setRoles((prev) => {
       const next = prev.map((role) => {
         const isMatch =
@@ -891,12 +706,16 @@ export const SystemRoleGroupPage: React.FC = () => {
       } catch {}
       return next;
     });
+    broadcastRolesUpdated();
+    setDirtyRoleKeys((prev) => ({ ...prev, [selectedRole.id]: true }));
+    broadcastRolesUpdated();
   };
 
-  // Toggle entire section
+  // Toggle entire section: nếu đang bật >= 1 quyền -> tắt hết nhóm; nếu tắt hết -> bật cả nhóm
   const handleToggleSection = (section: PermissionGroupSection) => {
+    if (!canTogglePerms) return;
     const allIds = section.items.map((i) => i.id);
-    const allEnabled = allIds.every((id) => isPermEnabled(id));
+    const anyEnabled = allIds.some((id) => isPermEnabled(id));
 
     setRoles((prev) => {
       const next = prev.map((role) => {
@@ -906,7 +725,7 @@ export const SystemRoleGroupPage: React.FC = () => {
         if (!isMatch) return role;
         const curDisabled = Array.isArray(role.disabledPermissions) ? role.disabledPermissions : [];
         const nextDisabled = new Set(curDisabled);
-        if (allEnabled) {
+        if (anyEnabled) {
           allIds.forEach((id) => nextDisabled.add(id));
         } else {
           allIds.forEach((id) => nextDisabled.delete(id));
@@ -921,12 +740,16 @@ export const SystemRoleGroupPage: React.FC = () => {
       } catch {}
       return next;
     });
+    broadcastRolesUpdated();
+    setDirtyRoleKeys((prev) => ({ ...prev, [selectedRole.id]: true }));
+    broadcastRolesUpdated();
   };
 
-  // Toggle entire module (used in Module tab)
+  // Toggle entire module: nếu có ít nhất 1 quyền đang bật -> tắt cả module; nếu 0 -> bật cả module
   const handleToggleEntireModule = (mod: ModulePermissionCatalog) => {
+    if (!canTogglePerms) return;
     const allIds = mod.sections.flatMap((s) => s.items.map((i) => i.id));
-    const allEnabled = allIds.every((id) => isPermEnabled(id));
+    const anyEnabled = allIds.some((id) => isPermEnabled(id));
 
     setRoles((prev) => {
       const next = prev.map((role) => {
@@ -936,7 +759,7 @@ export const SystemRoleGroupPage: React.FC = () => {
         if (!isMatch) return role;
         const curDisabled = Array.isArray(role.disabledPermissions) ? role.disabledPermissions : [];
         const nextDisabled = new Set(curDisabled);
-        if (allEnabled) {
+        if (anyEnabled) {
           allIds.forEach((id) => nextDisabled.add(id));
         } else {
           allIds.forEach((id) => nextDisabled.delete(id));
@@ -951,39 +774,65 @@ export const SystemRoleGroupPage: React.FC = () => {
       } catch {}
       return next;
     });
+    broadcastRolesUpdated();
+    setDirtyRoleKeys((prev) => ({ ...prev, [selectedRole.id]: true }));
+    broadcastRolesUpdated();
   };
 
   // 1. Lưu thay đổi phân quyền vào CSDL MySQL (bảng vai_tro_quyen)
   const handleSavePermissions = async () => {
+    if (!canTogglePerms || isSavingPerms) return;
     const curDisabled = Array.isArray(selectedRole.disabledPermissions) ? selectedRole.disabledPermissions : [];
     const enabledPermissions = ALL_PERMISSION_IDS.filter(
       (id) => !curDisabled.includes(id)
     );
 
+    setIsSavingPerms(true);
+    let apiSuccess = false;
+    let apiMessage = '';
     try {
-      const res = await fetch(`/api/roles/${selectedRole.id}/permissions`, {
+      const res = await fetch(`/api/roles/${getRoleApiKey(selectedRole)}/permissions`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify({ enabledPermissions }),
       });
-      const data = await res.json();
-      if (!data?.success) {
-        console.warn('Lỗi từ server khi lưu vai trò:', data?.message);
-      }
-    } catch (err) {
-      console.warn('Could not save permissions to MySQL:', err);
+      const data = await res.json().catch(() => ({}));
+      apiSuccess = Boolean(res.ok && data?.success);
+      apiMessage = data?.message || '';
+    } catch {
+      apiSuccess = false;
+    } finally {
+      setIsSavingPerms(false);
+    }
+
+    if (!apiSuccess) {
+      showToast(apiMessage || 'Lưu phân quyền vào CSDL thất bại! Thay đổi chưa được lưu trên máy chủ.', true);
+      return;
     }
 
     try {
       localStorage.setItem('tdu_roles_state_v3', JSON.stringify(roles));
     } catch {}
-
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2500);
+    broadcastRolesUpdated();
+    setDirtyRoleKeys((prev) => ({ ...prev, [selectedRole.id]: false }));
+    showToast(apiMessage || `Đã lưu ${enabledPermissions.length} quyền vào CSDL!`);
   };
 
   // Alias tương thích cho các chỗ gọi handleSave
   const handleSave = handleSavePermissions;
+
+  // Chuyển vai trò kèm cảnh báo nếu có thay đổi phân quyền chưa lưu
+  const handleSelectRole = (nextRoleId: string) => {
+    if (selectedRole && nextRoleId !== selectedRole.id && dirtyRoleKeys[selectedRole.id]) {
+      const ok = window.confirm(
+        `Vai trò "${selectedRole.name}" đang có thay đổi phân quyền chưa lưu. Bỏ qua thay đổi chưa lưu và chuyển sang vai trò khác?`
+      );
+      if (!ok) return;
+      setDirtyRoleKeys((prev) => ({ ...prev, [selectedRole.id]: false }));
+    }
+    setSelectedRoleId(nextRoleId);
+  };
 
   // 2. Thêm vai trò mới (lưu vào MySQL bảng vai_tro)
   const handleAddRole = async (e: React.FormEvent) => {
@@ -999,12 +848,13 @@ export const SystemRoleGroupPage: React.FC = () => {
       .replace(/[^A-Z0-9]/g, '_')
       .replace(/_+/g, '_');
 
-    let createdId = `role_${Date.now()}`;
+    let createdId = '';
 
     try {
       const res = await fetch('/api/roles', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify({
           name: newRoleName.trim(),
           code: cleanCode,
@@ -1012,12 +862,16 @@ export const SystemRoleGroupPage: React.FC = () => {
           dotColor: '#2563eb',
         }),
       });
-      const data = await res.json();
-      if (data && data.success && data.id) {
-        createdId = String(data.id);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success || !data?.id) {
+        showToast(data?.message || 'Không thể tạo nhóm vai trò mới trên CSDL!', true);
+        return;
       }
+      createdId = String(data.id);
     } catch (err) {
       console.warn('Lỗi tạo vai trò trong MySQL:', err);
+      showToast('Lỗi kết nối máy chủ khi tạo nhóm vai trò mới!', true);
+      return;
     }
 
     const created: RoleItem = {
@@ -1039,20 +893,22 @@ export const SystemRoleGroupPage: React.FC = () => {
       } catch {}
       return next;
     });
+    broadcastRolesUpdated();
 
     setSelectedRoleId(createdId);
     setNewRoleName('');
     setIsAddRoleOpen(false);
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2500);
+    showToast('Đã tạo mới nhóm vai trò thành công!');
   };
 
   // 3. Cập nhật thông tin vai trò (Tên, Mã, Mô tả, Màu sắc) vào MySQL
   const handleSaveRoleInfo = async () => {
+    if (!canCreateOrEditRole) return;
     try {
-      await fetch(`/api/roles/${selectedRole.id}`, {
+      const res = await fetch(`/api/roles/${getRoleApiKey(selectedRole)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify({
           name: selectedRole.name,
           code: selectedRole.code,
@@ -1060,20 +916,26 @@ export const SystemRoleGroupPage: React.FC = () => {
           dotColor: selectedRole.dotColor,
         }),
       });
-    } catch (err) {
-      console.warn('Lỗi cập nhật vai trò vào MySQL:', err);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        showToast(json?.message || 'Lỗi cập nhật thông tin vai trò trong MySQL.', true);
+        return;
+      }
+    } catch {
+      showToast('Chưa kết nối được API khi lưu thông tin vai trò.', true);
+      return;
     }
 
     try {
       localStorage.setItem('tdu_roles_state_v3', JSON.stringify(roles));
     } catch {}
-
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2500);
+    broadcastRolesUpdated();
+    showToast('Đã lưu thông tin vai trò thành công!');
   };
 
   // 4. Xóa vai trò khỏi CSDL MySQL
   const handleDeleteRole = async (roleId: string) => {
+    if (!canCreateOrEditRole) return;
     if (roleId === 'quan_tri_vien_he_thong' || selectedRole.code === 'QUAN_TRI_VIEN_HE_THONG') {
       alert('Không thể xóa vai trò Quản trị viên hệ thống!');
       return;
@@ -1093,11 +955,19 @@ export const SystemRoleGroupPage: React.FC = () => {
     }
 
     try {
-      await fetch(`/api/roles/${roleId}`, {
+      const res = await fetch(`/api/roles/${getRoleApiKey(selectedRole)}`, {
         method: 'DELETE',
+        credentials: 'include',
+        headers: getClientAuthHeaders(false),
       });
-    } catch (err) {
-      console.warn('Lỗi xóa vai trò khỏi MySQL:', err);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        showToast(json?.message || 'Không thể xóa vai trò khỏi MySQL.', true);
+        return;
+      }
+    } catch {
+      showToast('Chưa kết nối được API khi xóa vai trò.', true);
+      return;
     }
 
     const nextRoles = roles.filter((r) => r.id !== roleId);
@@ -1106,9 +976,8 @@ export const SystemRoleGroupPage: React.FC = () => {
     try {
       localStorage.setItem('tdu_roles_state_v3', JSON.stringify(nextRoles));
     } catch {}
-
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2000);
+    broadcastRolesUpdated();
+    showToast('Đã xóa vai trò khỏi CSDL thành công!');
   };
 
   // 5. Tải file mẫu Import vai trò chuẩn hóa
@@ -1279,13 +1148,21 @@ export const SystemRoleGroupPage: React.FC = () => {
     if (parsedImportRoles.length === 0) return;
 
     try {
-      await fetch('/api/roles/import', {
+      const res = await fetch('/api/roles/import', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify({ roles: parsedImportRoles }),
       });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        showToast(json?.message || 'Không thể import danh sách vai trò lên CSDL!', true);
+        return;
+      }
     } catch (err) {
       console.warn('Lỗi gửi import vai trò tới MySQL:', err);
+      showToast('Lỗi kết nối máy chủ khi import vai trò!', true);
+      return;
     }
 
     const newItems: RoleItem[] = parsedImportRoles.map((p, idx) => ({
@@ -1309,6 +1186,7 @@ export const SystemRoleGroupPage: React.FC = () => {
       } catch {}
       return next;
     });
+    broadcastRolesUpdated();
 
     const count = parsedImportRoles.length;
     setIsImportRoleModalOpen(false);
@@ -1343,8 +1221,11 @@ export const SystemRoleGroupPage: React.FC = () => {
     const map = new Map<string, StaffCandidate>();
     DEFAULT_STAFF_CANDIDATES.forEach((c) => map.set(c.code.toLowerCase(), c));
     importedCandidates.forEach((c) => map.set(c.code.toLowerCase(), c));
+    dbUsers.forEach((c) => {
+      if (c.code) map.set(c.code.toLowerCase(), c);
+    });
     return Array.from(map.values());
-  }, []);
+  }, [dbUsers]);
 
   // Unique units for dropdown
   const availableUnits = useMemo(() => {
@@ -1396,6 +1277,7 @@ export const SystemRoleGroupPage: React.FC = () => {
   };
 
   const handleConfirmAddMembers = async () => {
+    if (!canAddMember) return;
     const toAdd = allCandidates.filter((c) => selectedCandidateIds.includes(c.id));
     if (toAdd.length === 0) return;
 
@@ -1408,6 +1290,7 @@ export const SystemRoleGroupPage: React.FC = () => {
         code: c.code,
         unit: c.unit,
         email: c.email,
+        chucVu: c.chucVu || 'Cán bộ',
       }));
 
     if (newMembers.length === 0) {
@@ -1416,13 +1299,38 @@ export const SystemRoleGroupPage: React.FC = () => {
       return;
     }
 
-    // 1. Cập nhật state & lưu cache toàn bộ roles
+    // 1. Gửi API backend MySQL POST /api/roles/:roleId/members trước để đảm bảo lưu đồng bộ
+    let apiOk = true;
+    let apiMsg = '';
+    try {
+      const res = await fetch(`/api/roles/${getRoleApiKey(selectedRole)}/members`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
+        body: JSON.stringify({
+          members: newMembers,
+          userIds: newMembers.map((m) => m.code || m.email || m.id),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      apiOk = Boolean(res.ok && json?.success);
+      apiMsg = json?.message || '';
+    } catch {
+      apiOk = false;
+    }
+
+    if (!apiOk) {
+      showToast(apiMsg || 'Không thể thêm thành viên vào vai trò trên CSDL!', true);
+      return;
+    }
+
+    // 2. Cập nhật state & lưu cache toàn bộ roles
     setRoles((prev) => {
       const nextRoles = prev.map((role) => {
         if (role.id !== selectedRole.id) return role;
         return {
           ...role,
-          members: [...role.members, ...newMembers],
+          members: [...role.members, ...newMembers.map(({ chucVu: _cv, ...rest }) => rest)],
         };
       });
       try {
@@ -1431,18 +1339,7 @@ export const SystemRoleGroupPage: React.FC = () => {
       return nextRoles;
     });
 
-    // 2. Gửi API backend MySQL POST /api/roles/:roleId/members
-    try {
-      fetch(`/api/roles/${selectedRole.id}/members`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userIds: newMembers.map((m) => m.code || m.email || m.id),
-        }),
-      }).catch((e) => console.warn('Could not post to /api/roles/.../members:', e));
-    } catch {}
-
-    // 3. Lưu vào localStorage cache
+    // 3. Lưu vào localStorage cache & đồng bộ session tdu_auth_user cho bất kỳ vai trò nào
     try {
       const cache = JSON.parse(localStorage.getItem('tdu_custom_role_members') || '{}');
       const cur = cache[selectedRole.id] || [];
@@ -1451,20 +1348,19 @@ export const SystemRoleGroupPage: React.FC = () => {
       cache[selectedRole.id] = toCache;
       localStorage.setItem('tdu_custom_role_members', JSON.stringify(cache));
 
-      // Nếu thêm vào Quản trị viên hệ thống (quan_tri_vien_he_thong)
       const authUserStr = localStorage.getItem('tdu_auth_user');
-      if (authUserStr && selectedRole.id === 'quan_tri_vien_he_thong') {
+      if (authUserStr && selectedRole.code) {
         const authUser = JSON.parse(authUserStr);
         const isSelf = newMembers.some(
           (m) =>
-            m.email.toLowerCase() === (authUser.email || '').toLowerCase() ||
-            m.code.toLowerCase() === (authUser.maNhanSu || '').toLowerCase()
+            (m.email && authUser.email && m.email.toLowerCase() === authUser.email.toLowerCase()) ||
+            (m.code && authUser.maNhanSu && m.code.toLowerCase() === authUser.maNhanSu.toLowerCase())
         );
         if (isSelf) {
-          const roles = Array.isArray(authUser.roles) ? authUser.roles : [];
-          if (!roles.includes('QUAN_TRI_VIEN_HE_THONG')) {
-            roles.push('QUAN_TRI_VIEN_HE_THONG');
-            authUser.roles = roles;
+          const curRoles = Array.isArray(authUser.roles) ? authUser.roles : [];
+          if (!curRoles.includes(selectedRole.code)) {
+            curRoles.push(selectedRole.code);
+            authUser.roles = curRoles;
             localStorage.setItem('tdu_auth_user', JSON.stringify(authUser));
           }
         }
@@ -1474,11 +1370,15 @@ export const SystemRoleGroupPage: React.FC = () => {
     setIsAddMemberModalOpen(false);
     setSelectedCandidateIds([]);
     setActiveTopTab('thanh_vien');
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2500);
+    broadcastRolesUpdated();
+    showToast(
+      apiOk ? apiMsg || `Đã thêm ${newMembers.length} thành viên vào vai trò!` : 'Đã thêm trên giao diện (chưa đồng bộ được MySQL).',
+      !apiOk
+    );
   };
 
   const handleRemoveMember = async (mem: { id: string; name: string; code: string; unit: string; email: string }) => {
+    if (!canRemoveMember) return;
     const ok = await confirmDelete({
       title: 'Xác nhận xóa thành viên',
       targetName: `${mem.name} (${mem.code || mem.email})`,
@@ -1492,7 +1392,31 @@ export const SystemRoleGroupPage: React.FC = () => {
       return;
     }
 
-    // 1. Cập nhật state & lưu cache toàn bộ roles
+    // 1. Gửi API DELETE /api/roles/:roleId/members/:userId
+    let apiOk = true;
+    let apiErrMsg = '';
+    try {
+      const res = await fetch(
+        `/api/roles/${getRoleApiKey(selectedRole)}/members/${encodeURIComponent(mem.code || mem.email || mem.id)}`,
+        {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: getClientAuthHeaders(false),
+        }
+      );
+      const json = await res.json().catch(() => ({}));
+      apiOk = Boolean(res.ok && json?.success);
+      apiErrMsg = json?.message || '';
+    } catch {
+      apiOk = false;
+    }
+
+    if (!apiOk) {
+      showToast(apiErrMsg || 'Không thể gỡ bỏ thành viên khỏi vai trò trên CSDL!', true);
+      return;
+    }
+
+    // 2. Cập nhật state & lưu cache toàn bộ roles
     setRoles((prev) => {
       const nextRoles = prev.map((r) =>
         r.id === selectedRole.id
@@ -1508,14 +1432,7 @@ export const SystemRoleGroupPage: React.FC = () => {
       return nextRoles;
     });
 
-    // 2. Gửi API DELETE /api/roles/:roleId/members/:userId
-    try {
-      fetch(`/api/roles/${selectedRole.id}/members/${mem.code || mem.id}`, {
-        method: 'DELETE',
-      }).catch((e) => console.warn('Could not delete from /api/roles/.../members:', e));
-    } catch {}
-
-    // 3. Cập nhật localStorage
+    // 3. Cập nhật localStorage & đồng bộ session tdu_auth_user
     try {
       const cache = JSON.parse(localStorage.getItem('tdu_custom_role_members') || '{}');
       if (cache[selectedRole.id]) {
@@ -1526,22 +1443,25 @@ export const SystemRoleGroupPage: React.FC = () => {
       }
 
       const authUserStr = localStorage.getItem('tdu_auth_user');
-      if (authUserStr && selectedRole.id === 'quan_tri_vien_he_thong') {
+      if (authUserStr && selectedRole.code) {
         const authUser = JSON.parse(authUserStr);
         if (
-          mem.email.toLowerCase() === (authUser.email || '').toLowerCase() ||
-          mem.code.toLowerCase() === (authUser.maNhanSu || '').toLowerCase()
+          (mem.email && authUser.email && mem.email.toLowerCase() === authUser.email.toLowerCase()) ||
+          (mem.code && authUser.maNhanSu && mem.code.toLowerCase() === authUser.maNhanSu.toLowerCase())
         ) {
           if (Array.isArray(authUser.roles)) {
-            authUser.roles = authUser.roles.filter((x: string) => x !== 'QUAN_TRI_VIEN_HE_THONG');
+            authUser.roles = authUser.roles.filter((x: string) => x !== selectedRole.code);
             localStorage.setItem('tdu_auth_user', JSON.stringify(authUser));
           }
         }
       }
     } catch {}
 
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2000);
+    broadcastRolesUpdated();
+    showToast(
+      apiOk ? 'Đã gỡ bỏ thành viên khỏi vai trò!' : 'Đã gỡ trên giao diện (chưa đồng bộ được MySQL).',
+      !apiOk
+    );
   };
 
   return (
@@ -1551,13 +1471,19 @@ export const SystemRoleGroupPage: React.FC = () => {
         <div className="flex items-center gap-3">
           <h1 className="text-[18px] font-bold text-slate-800 tracking-tight">Vai trò & Phân quyền hệ thống</h1>
           <span className="text-[11.5px] bg-blue-50 text-blue-700 font-medium px-2.5 py-0.5 rounded-full border border-blue-200">
-            7 phân hệ module chuẩn
+            {MODULE_CATALOG.length} phân hệ module chuẩn · {ALL_PERMISSION_IDS.length} quyền chi tiết
           </span>
         </div>
         {savedToast && (
-          <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[12px] font-medium animate-fadeIn">
-            <Check className="w-3.5 h-3.5" />
-            <span>Đã lưu thay đổi phân quyền!</span>
+          <div
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[12px] font-medium animate-fadeIn ${
+              toastIsError
+                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+            }`}
+          >
+            {toastIsError ? <AlertCircle className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
+            <span>{toastMessage}</span>
           </div>
         )}
       </div>
@@ -1575,8 +1501,9 @@ export const SystemRoleGroupPage: React.FC = () => {
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                disabled={!canCreateOrEditRole}
                 onClick={() => setIsImportRoleModalOpen(true)}
-                className="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-600 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-6 h-6 rounded-md hover:bg-slate-100 text-slate-600 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Nhập danh sách vai trò từ Excel"
               >
                 <Upload className="w-3.5 h-3.5" />
@@ -1591,8 +1518,9 @@ export const SystemRoleGroupPage: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={!canCreateOrEditRole}
                 onClick={() => setIsAddRoleOpen(true)}
-                className="w-6 h-6 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition-colors cursor-pointer"
+                className="w-6 h-6 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Thêm vai trò mới"
               >
                 <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -1636,7 +1564,7 @@ export const SystemRoleGroupPage: React.FC = () => {
                 return (
                   <button
                     key={role.id}
-                    onClick={() => setSelectedRoleId(role.id)}
+                    onClick={() => handleSelectRole(role.id)}
                     title={`${role.name} (${memCount} thành viên)`}
                     className={`w-full text-left px-2.5 py-2 rounded-lg flex items-center gap-2 transition-all cursor-pointer relative ${
                       isSelected
@@ -1709,11 +1637,12 @@ export const SystemRoleGroupPage: React.FC = () => {
 
               {/* Action Button: Thêm mới thành viên vào vai trò đang chọn */}
               <button
+                disabled={!canAddMember}
                 onClick={() => {
                   setSelectedCandidateIds([]);
                   setIsAddMemberModalOpen(true);
                 }}
-                className="h-[32px] px-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer border border-blue-200/80 transition-colors shadow-2xs"
+                className="h-[32px] px-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer border border-blue-200/80 transition-colors shadow-2xs disabled:opacity-40 disabled:cursor-not-allowed"
                 title={`Thêm mới thành viên vào vai trò ${selectedRole?.name || ''}`}
               >
                 <UserPlus className="w-3.5 h-3.5" />
@@ -1803,8 +1732,7 @@ export const SystemRoleGroupPage: React.FC = () => {
 
               {/* Sub-column 2: Permission Toggles Panel */}
               <div className="flex-1 flex flex-col overflow-hidden bg-white">
-                {/* Search Bar & Save Changes Button */}
-                <div className="px-6 py-3.5 flex items-center justify-between gap-4 shrink-0">
+                <div className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
                   <div className="relative w-full max-w-[340px]">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
@@ -1825,13 +1753,35 @@ export const SystemRoleGroupPage: React.FC = () => {
                     )}
                   </div>
 
-                  <button
-                    onClick={handleSave}
-                    className="h-[34px] px-4 rounded-full bg-[#7da2f8] hover:bg-[#5b89f7] text-white text-[12.5px] font-medium flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer shrink-0"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>Lưu thay đổi</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {dirtyRoleKeys[selectedRole.id] && (
+                      <span className="text-[11.5px] font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                        Chưa lưu vào CSDL
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!canTogglePerms}
+                      onClick={() => handleToggleEntireModule(selectedModule)}
+                      className="h-[34px] px-3 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-[12px] font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      {selectedModule.sections.flatMap((s) => s.items).some((it) => isPermEnabled(it.id))
+                        ? 'Tắt cả module này'
+                        : 'Bật cả module này'}
+                    </button>
+                    <button
+                      onClick={handleSave}
+                      disabled={!canTogglePerms || isSavingPerms}
+                      className={`h-[34px] px-4 rounded-full text-white text-[12.5px] font-medium flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 ${
+                        dirtyRoleKeys[selectedRole.id]
+                          ? 'bg-[#2563eb] hover:bg-[#1d4ed8]'
+                          : 'bg-[#5b89f7] hover:bg-[#2563eb]'
+                      }`}
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSavingPerms ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Scrollable Permission Sections */}
@@ -1840,32 +1790,47 @@ export const SystemRoleGroupPage: React.FC = () => {
                     const filteredItems = section.items.filter((item) =>
                       item.label.toLowerCase().includes(permissionSearch.trim().toLowerCase())
                     );
-                    const isSectionAllOn = section.items.every((item) => isPermEnabled(item.id));
+                    const sectionActiveCount = section.items.filter((item) => isPermEnabled(item.id)).length;
+                    const isSectionAnyOn = sectionActiveCount > 0;
 
                     return (
                       <div
                         key={section.id}
-                        className="bg-[#f8fafc] rounded-2xl p-4 border border-slate-100 max-w-[720px]"
+                        className="bg-[#f8fafc] rounded-2xl p-4 border border-slate-100 max-w-[740px]"
                       >
                         {/* Section Header with Master Toggle */}
                         <div className="flex items-center justify-between pb-3 px-1 gap-3">
-                          <span className="text-[14px] font-medium text-slate-800">
-                            {section.title}
-                          </span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[14px] font-medium text-slate-800">
+                              {section.title}
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                                sectionActiveCount === section.items.length
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : sectionActiveCount > 0
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              {sectionActiveCount}/{section.items.length}
+                            </span>
+                          </div>
                           <button
                             type="button"
                             role="switch"
-                            aria-checked={isSectionAllOn}
+                            aria-checked={isSectionAnyOn}
+                            disabled={!canTogglePerms}
                             onClick={() => handleToggleSection(section)}
-                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                              isSectionAllOn ? 'bg-blue-600' : 'bg-slate-300'
+                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed ${
+                              isSectionAnyOn ? 'bg-blue-600' : 'bg-slate-300'
                             }`}
-                            title="Bật / tắt toàn bộ nhóm quyền này"
+                            title={isSectionAnyOn ? 'Tắt toàn bộ nhóm quyền này' : 'Bật toàn bộ nhóm quyền này'}
                           >
                             <span
                               aria-hidden="true"
                               className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                                isSectionAllOn ? 'translate-x-5' : 'translate-x-0'
+                                isSectionAnyOn ? 'translate-x-5' : 'translate-x-0'
                               }`}
                             />
                           </button>
@@ -1883,8 +1848,12 @@ export const SystemRoleGroupPage: React.FC = () => {
                               return (
                                 <div
                                   key={item.id}
-                                  onClick={() => handleTogglePerm(item.id)}
-                                  className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors cursor-pointer select-none"
+                                  onClick={() => {
+                                    if (canTogglePerms) handleTogglePerm(item.id);
+                                  }}
+                                  className={`px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors select-none ${
+                                    canTogglePerms ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'
+                                  }`}
                                 >
                                   <span className="text-[12.5px] font-semibold text-slate-700 flex-1">
                                     {item.label}
@@ -1894,11 +1863,12 @@ export const SystemRoleGroupPage: React.FC = () => {
                                     type="button"
                                     role="switch"
                                     aria-checked={enabled}
+                                    disabled={!canTogglePerms}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       handleTogglePerm(item.id);
                                     }}
-                                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed ${
                                       enabled ? 'bg-blue-600' : 'bg-slate-300'
                                     }`}
                                   >
@@ -2026,8 +1996,9 @@ export const SystemRoleGroupPage: React.FC = () => {
                   ) : (
                     <button
                       type="button"
+                      disabled={!canCreateOrEditRole}
                       onClick={() => handleDeleteRole(selectedRole.id)}
-                      className="h-[34px] px-3.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+                      className="h-[34px] px-3.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Xóa vai trò</span>
@@ -2036,8 +2007,9 @@ export const SystemRoleGroupPage: React.FC = () => {
 
                   <button
                     type="button"
+                    disabled={!canCreateOrEditRole}
                     onClick={handleSaveRoleInfo}
-                    className="h-[34px] px-4 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                    className="h-[34px] px-4 rounded-full bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     <Save className="w-3.5 h-3.5" />
                     <span>Lưu thông tin vai trò</span>
@@ -2079,10 +2051,15 @@ export const SystemRoleGroupPage: React.FC = () => {
                     </div>
                     <button
                       onClick={handleSave}
-                      className="h-[32px] px-3.5 rounded-full bg-[#7da2f8] hover:bg-[#5b89f7] text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer shrink-0"
+                      disabled={!canTogglePerms || isSavingPerms}
+                      className={`h-[32px] px-3.5 rounded-full text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+                        dirtyRoleKeys[selectedRole.id]
+                          ? 'bg-[#2563eb] hover:bg-[#1d4ed8]'
+                          : 'bg-[#5b89f7] hover:bg-[#2563eb]'
+                      }`}
                     >
                       <Save className="w-3.5 h-3.5" />
-                      <span>Lưu thay đổi</span>
+                      <span>{isSavingPerms ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
                     </button>
                   </div>
                 </div>
@@ -2095,28 +2072,46 @@ export const SystemRoleGroupPage: React.FC = () => {
                   ) : (
                     filteredModuleCatalog.map((mod) => {
                       const allIds = mod.sections.flatMap((s) => s.items.map((i) => i.id));
-                      const enabled = allIds.some((id) => isPermEnabled(id));
+                      const activeCount = allIds.filter((id) => isPermEnabled(id)).length;
+                      const enabled = activeCount > 0;
                       return (
                         <div
                           key={mod.id}
-                          onClick={() => handleToggleEntireModule(mod)}
-                          className="px-4 py-3 flex items-center justify-between hover:bg-slate-50 transition-colors cursor-pointer select-none"
+                          onClick={() => {
+                            if (canTogglePerms) handleToggleEntireModule(mod);
+                          }}
+                          className={`px-4 py-3 flex items-center justify-between hover:bg-slate-50 transition-colors select-none ${
+                            canTogglePerms ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'
+                          }`}
                         >
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-2.5 flex-wrap">
                             <span className="text-slate-500">{mod.icon}</span>
                             <span className="text-[13px] font-medium text-slate-700">{mod.name}</span>
+                            <span
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                                activeCount === allIds.length
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : activeCount > 0
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : 'bg-slate-100 text-slate-500 border-slate-200'
+                              }`}
+                            >
+                              {activeCount}/{allIds.length} quyền
+                            </span>
                           </div>
                           <button
                             type="button"
                             role="switch"
                             aria-checked={enabled}
+                            disabled={!canTogglePerms}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleToggleEntireModule(mod);
                             }}
-                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed ${
                               enabled ? 'bg-blue-600' : 'bg-slate-300'
                             }`}
+                            title={enabled ? `Tắt module ${mod.name}` : `Bật toàn bộ module ${mod.name}`}
                           >
                             <span
                               aria-hidden="true"
@@ -2165,11 +2160,12 @@ export const SystemRoleGroupPage: React.FC = () => {
                       )}
                     </div>
                     <button
+                      disabled={!canAddMember}
                       onClick={() => {
                         setSelectedCandidateIds([]);
                         setIsAddMemberModalOpen(true);
                       }}
-                      className="h-[32px] px-3.5 rounded-full bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer border border-blue-200 transition-colors shadow-2xs shrink-0"
+                      className="h-[32px] px-3.5 rounded-full bg-blue-50 hover:bg-blue-100 text-[#2563eb] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer border border-blue-200 transition-colors shadow-2xs shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>+ Thêm mới thành viên</span>
@@ -2201,13 +2197,15 @@ export const SystemRoleGroupPage: React.FC = () => {
                             {mem.unit} • {mem.email}
                           </div>
                         </div>
-                        <button
-                          onClick={() => handleRemoveMember(mem)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
-                          title="Xóa khỏi vai trò"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {canRemoveMember && (
+                          <button
+                            onClick={() => handleRemoveMember(mem)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
+                            title="Xóa khỏi vai trò"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     ))
                   )}

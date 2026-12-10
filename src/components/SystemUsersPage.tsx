@@ -33,6 +33,8 @@ import { useConfirmDelete } from '../context/ConfirmDialogContext';
 import { createStyledWorksheet, saveWorkbookToFile, TemplateColumn } from '../utils/excelTemplateGenerator';
 import { SystemUserProfile } from '../types';
 import { FULL_PERSONNEL_245 } from '../data/fullPersonnel245';
+import { EffectiveUserScope, hasPermission } from '../utils/rolePermissions';
+import { getClientAuthHeaders } from '../utils/authHeaders';
 
 // Helper to normalize strings for header matching (strips accents, lowercases, removes non-alphanumeric)
 const normalizeHeader = (str: string): string => {
@@ -106,14 +108,20 @@ const parseAcademicTitle = (raw: string): { hocHam: string; hocVi: string } => {
 // 245 university personnel initialized from master dataset
 export const INITIAL_SYSTEM_USERS: SystemUserProfile[] = FULL_PERSONNEL_245;
 
-export const SystemUsersPage: React.FC = () => {
+export const SystemUsersPage: React.FC<{ scope?: EffectiveUserScope }> = ({ scope }) => {
   const { confirmDelete } = useConfirmDelete();
+  const canAddUser = !scope || hasPermission(scope, 'ht_nd_them_moi');
+  const canEditUser = !scope || hasPermission(scope, 'ht_nd_sua') || hasPermission(scope, 'ht_nd_khoa_tk');
+  const canDeleteUser = !scope || hasPermission(scope, 'ht_nd_khoa_tk');
+  const canImportUser = !scope || hasPermission(scope, 'ht_nd_import');
+  const canExportUser = !scope || hasPermission(scope, 'ht_nd_export');
+
   const [users, setUsers] = useState<SystemUserProfile[]>(() => {
     try {
       const saved = localStorage.getItem('tdu_system_users_v2');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length >= 200) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {
       // fallback
@@ -121,44 +129,52 @@ export const SystemUsersPage: React.FC = () => {
     return FULL_PERSONNEL_245;
   });
 
-  // Fetch full 245 users from MySQL backend if running
+  const refreshUsersFromDb = async () => {
+    try {
+      const res = await fetch('/api/users', { credentials: 'include' });
+      const data = await res.json();
+      if (data && data.success && Array.isArray(data.data)) {
+        const mapped: SystemUserProfile[] = data.data.map((u: any, idx: number) => ({
+          id: `user-${u.id || idx + 1}`,
+          stt: idx + 1,
+          hoTen: u.hoTen,
+          chucVu: u.chucVu || '',
+          donVi: u.donVi || '',
+          maNhanSu: u.maNhanSu || '',
+          email: u.email || '',
+          gioiTinh: u.gioiTinh || 'Nam',
+          ngaySinh: u.ngaySinh || '',
+          hocHam: u.hocHam || '',
+          hocVi: u.hocVi || '',
+          chuyenMon: u.chuyenMon || '',
+          namTuyenDung: u.namTuyenDung || undefined,
+          ngayKyHDLD: u.ngayKyHDLD || '',
+          namTotNghiep: u.namTotNghiep || undefined,
+          namCongNhanPGS: u.namCongNhanPGS || '',
+          namCongNhanGS: u.namCongNhanGS || '',
+          ccsp: u.ccsp || '',
+          anhVan: u.anhVan || '',
+          tinHoc: u.tinHoc || '',
+          kiemNhiem: u.kiemNhiem || '',
+          donViKiemNhiem: u.donViKiemNhiem || '',
+          trangThai:
+            u.trangThai === 'KHOA'
+              ? 'tam_khoa'
+              : u.trangThai === 'NGHI_VIEC'
+                ? 'nghi_viec'
+                : 'hoat_dong',
+        }));
+        setUsers(mapped);
+        localStorage.setItem('tdu_system_users_v2', JSON.stringify(mapped));
+      }
+    } catch (err) {
+      console.warn('Could not fetch /api/users, fallback to local data', err);
+    }
+  };
+
+  // Fetch full users from MariaDB backend on mount
   useEffect(() => {
-    fetch('/api/users')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data && data.success && Array.isArray(data.data) && data.data.length >= 200) {
-          const mapped: SystemUserProfile[] = data.data.map((u: any, idx: number) => ({
-            id: `user-${u.id || idx + 1}`,
-            stt: idx + 1,
-            hoTen: u.hoTen,
-            chucVu: u.chucVu || '',
-            donVi: u.donVi || '',
-            maNhanSu: u.maNhanSu || '',
-            email: u.email || '',
-            gioiTinh: u.gioiTinh || 'Nam',
-            ngaySinh: u.ngaySinh || '',
-            hocHam: u.hocHam || '',
-            hocVi: u.hocVi || '',
-            chuyenMon: u.chuyenMon || '',
-            namTuyenDung: u.namTuyenDung || undefined,
-            ngayKyHDLD: u.ngayKyHDLD || '',
-            namTotNghiep: u.namTotNghiep || undefined,
-            namCongNhanPGS: u.namCongNhanPGS || '',
-            namCongNhanGS: u.namCongNhanGS || '',
-            ccsp: u.ccsp || '',
-            anhVan: u.anhVan || '',
-            tinHoc: u.tinHoc || '',
-            kiemNhiem: u.kiemNhiem || '',
-            donViKiemNhiem: u.donViKiemNhiem || '',
-            trangThai: u.trangThai === 'KHOA' ? 'khoa' : 'hoat_dong',
-          }));
-          setUsers(mapped);
-          localStorage.setItem('tdu_system_users_v2', JSON.stringify(mapped));
-        }
-      })
-      .catch((err) => {
-        console.warn('Could not fetch /api/users, fallback to local data', err);
-      });
+    refreshUsersFromDb();
   }, []);
 
   // Sync to localStorage
@@ -267,6 +283,7 @@ export const SystemUsersPage: React.FC = () => {
         const match =
           u.hoTen.toLowerCase().includes(q) ||
           u.maNhanSu.toLowerCase().includes(q) ||
+          (u.email || '').toLowerCase().includes(q) ||
           u.chuyenMon.toLowerCase().includes(q) ||
           u.chucVu.toLowerCase().includes(q);
         if (!match) return false;
@@ -305,28 +322,39 @@ export const SystemUsersPage: React.FC = () => {
   const handleSaveDrawer = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!drawerUser) return;
+    if (!canEditUser) {
+      alert('Bạn không có quyền chỉnh sửa hồ sơ người dùng!');
+      return;
+    }
     if (!drawerFormData.hoTen || !drawerFormData.maNhanSu) {
       alert('Vui lòng điền đầy đủ Họ tên và Mã nhân sự!');
       return;
     }
 
-    setUsers((prev) =>
-      prev.map((u) => (u.id === drawerUser.id ? ({ ...u, ...drawerFormData } as SystemUserProfile) : u))
-    );
-    setDrawerUser((prev) => (prev ? ({ ...prev, ...drawerFormData } as SystemUserProfile) : null));
-
     try {
-      await fetch(`/api/users/${drawerUser.id}`, {
+      const res = await fetch(`/api/users/${drawerUser.id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify(drawerFormData),
       });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        alert(json?.message || 'Không thể cập nhật hồ sơ cán bộ vào CSDL!');
+        return;
+      }
+
+      setUsers((prev) =>
+        prev.map((u) => (u.id === drawerUser.id ? ({ ...u, ...drawerFormData } as SystemUserProfile) : u))
+      );
+      setDrawerUser((prev) => (prev ? ({ ...prev, ...drawerFormData } as SystemUserProfile) : null));
+      await refreshUsersFromDb();
+      alert('Đã cập nhật thông tin hồ sơ cán bộ vào CSDL thành công!');
+      setIsDrawerOpen(false);
     } catch (err) {
       console.warn('Lỗi đồng bộ MySQL:', err);
+      alert('Lỗi kết nối máy chủ khi cập nhật hồ sơ cán bộ!');
     }
-
-    alert('Đã cập nhật thông tin hồ sơ cán bộ thành công!');
-    setIsDrawerOpen(false);
   };
 
   // Open Add modal
@@ -373,6 +401,10 @@ export const SystemUsersPage: React.FC = () => {
 
   // Delete user
   const handleDeleteUser = async (id: string): Promise<boolean> => {
+    if (!canDeleteUser) {
+      alert('Bạn không có quyền xóa hoặc khóa tài khoản người dùng!');
+      return false;
+    }
     const targetUser = users.find((u) => u.id === id);
     const ok = await confirmDelete({
       title: 'Xác nhận xóa hồ sơ nhân sự',
@@ -384,15 +416,25 @@ export const SystemUsersPage: React.FC = () => {
     });
     if (!ok) return false;
 
-    setUsers((prev) => prev.filter((u) => u.id !== id));
-    setSelectedUserIds((prev) => prev.filter((uid) => uid !== id));
-
     try {
-      await fetch(`/api/users/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/users/${id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: getClientAuthHeaders(false),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        alert(json?.message || 'Không thể xóa cán bộ khỏi CSDL!');
+        return false;
+      }
+      setUsers((prev) => prev.filter((u) => u.id !== id));
+      setSelectedUserIds((prev) => prev.filter((uid) => uid !== id));
+      return true;
     } catch (err) {
       console.warn('Lỗi xóa MySQL:', err);
+      alert('Lỗi kết nối máy chủ khi xóa cán bộ!');
+      return false;
     }
-    return true;
   };
 
   // Toggle selection for all visible users on current page
@@ -415,6 +457,10 @@ export const SystemUsersPage: React.FC = () => {
 
   // Delete batch of selected users
   const handleDeleteBatch = async () => {
+    if (!canDeleteUser) {
+      alert('Bạn không có quyền xóa hàng loạt người dùng!');
+      return;
+    }
     if (selectedUserIds.length === 0) return;
     const ok = await confirmDelete({
       title: 'Xác nhận xóa nhiều cán bộ',
@@ -427,17 +473,23 @@ export const SystemUsersPage: React.FC = () => {
     if (!ok) return;
 
     const idsToDelete = [...selectedUserIds];
-    setUsers((prev) => prev.filter((u) => !selectedUserIds.includes(u.id)));
-    setSelectedUserIds([]);
-
     try {
-      await fetch('/api/users/batch-delete', {
+      const res = await fetch('/api/users/batch-delete', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify({ ids: idsToDelete }),
       });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        alert(json?.message || 'Không thể xóa hàng loạt cán bộ trong CSDL!');
+        return;
+      }
+      setSelectedUserIds([]);
+      await refreshUsersFromDb();
     } catch (err) {
       console.warn('Lỗi xóa batch MySQL:', err);
+      alert('Lỗi kết nối máy chủ khi xóa hàng loạt!');
     }
   };
 
@@ -446,6 +498,7 @@ export const SystemUsersPage: React.FC = () => {
     setNewRowData({
       hoTen: '',
       maNhanSu: `TDU${Math.floor(100 + Math.random() * 899)}`,
+      email: '',
       chucVu: 'Giảng viên',
       donVi: 'Khoa Công nghệ thông tin',
       gioiTinh: 'Nam',
@@ -470,6 +523,10 @@ export const SystemUsersPage: React.FC = () => {
 
   // Save inline new user row
   const handleSaveNewRow = async () => {
+    if (!canAddUser) {
+      alert('Bạn không có quyền thêm mới người dùng!');
+      return;
+    }
     if (!newRowData.hoTen || !newRowData.hoTen.trim()) {
       alert('Vui lòng nhập Họ và tên cán bộ!');
       return;
@@ -480,6 +537,7 @@ export const SystemUsersPage: React.FC = () => {
       stt: users.length + 1,
       hoTen: newRowData.hoTen.trim(),
       maNhanSu: (newRowData.maNhanSu || `TDU${Math.floor(100 + Math.random() * 899)}`).trim(),
+      email: (newRowData.email || '').trim().toLowerCase(),
       chucVu: newRowData.chucVu?.trim() || 'Giảng viên',
       donVi: newRowData.donVi?.trim() || 'Khoa Công nghệ thông tin',
       gioiTinh: (newRowData.gioiTinh as 'Nam' | 'Nữ') || 'Nam',
@@ -500,21 +558,23 @@ export const SystemUsersPage: React.FC = () => {
       trangThai: 'hoat_dong',
     };
 
-    setUsers((prev) => [created, ...prev]);
-    setIsAddingRow(false);
-
     try {
       const res = await fetch('/api/users', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify(created),
       });
-      if (res.ok) {
-        const d = await res.json();
-        if (d.id) created.id = String(d.id);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        alert(json?.message || 'Không thể lưu cán bộ mới vào CSDL!');
+        return;
       }
+      setIsAddingRow(false);
+      await refreshUsersFromDb();
     } catch (err) {
       console.warn('Lỗi lưu cán bộ vào MySQL:', err);
+      alert('Lỗi kết nối máy chủ khi lưu cán bộ mới!');
     }
   };
 
@@ -527,41 +587,50 @@ export const SystemUsersPage: React.FC = () => {
     }
 
     if (editingUser) {
-      setUsers((prev) =>
-        prev.map((u) =>
-          u.id === editingUser.id ? ({ ...u, ...formData } as SystemUserProfile) : u
-        )
-      );
-
+      if (!canEditUser) {
+        alert('Bạn không có quyền chỉnh sửa người dùng!');
+        return;
+      }
       try {
-        await fetch(`/api/users/${editingUser.id}`, {
+        const res = await fetch(`/api/users/${editingUser.id}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: getClientAuthHeaders(true),
           body: JSON.stringify(formData),
         });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json?.success) {
+          alert(json?.message || 'Không thể cập nhật hồ sơ cán bộ vào CSDL!');
+          return;
+        }
+        await refreshUsersFromDb();
       } catch (err) {
         console.warn('Lỗi cập nhật MySQL:', err);
+        alert('Lỗi kết nối máy chủ khi cập nhật cán bộ!');
+        return;
       }
     } else {
-      const newUser: SystemUserProfile = {
-        ...(formData as SystemUserProfile),
-        id: `user-${Date.now()}`,
-        stt: users.length + 1,
-      };
-      setUsers((prev) => [newUser, ...prev]);
-
+      if (!canAddUser) {
+        alert('Bạn không có quyền thêm mới người dùng!');
+        return;
+      }
       try {
         const res = await fetch('/api/users', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: getClientAuthHeaders(true),
           body: JSON.stringify(formData),
         });
-        if (res.ok) {
-          const d = await res.json();
-          if (d.id) newUser.id = String(d.id);
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json?.success) {
+          alert(json?.message || 'Không thể thêm mới cán bộ vào CSDL!');
+          return;
         }
+        await refreshUsersFromDb();
       } catch (err) {
         console.warn('Lỗi tạo mới MySQL:', err);
+        alert('Lỗi kết nối máy chủ khi thêm mới cán bộ!');
+        return;
       }
     }
     setIsFormModalOpen(false);
@@ -580,6 +649,7 @@ export const SystemUsersPage: React.FC = () => {
       { header: 'Chức vụ (*)', key: 'chuc_vu', width: 22, isYellow: true, align: 'left', editable: true },
       { header: 'Đơn vị (*)', key: 'don_vi', width: 28, isYellow: true, align: 'left', editable: true },
       { header: 'Mã nhân sự (*)', key: 'ma_nhan_su', width: 16, isYellow: true, align: 'center', editable: true },
+      { header: 'Email (@tdu.edu.vn)', key: 'email', width: 28, align: 'left', editable: true },
       { header: 'Giới tính', key: 'gioi_tinh', width: 12, align: 'center', editable: true },
       { header: 'Ngày tháng năm sinh', key: 'ngay_sinh', width: 16, align: 'center', editable: true },
       { header: 'Học hàm', key: 'hoc_ham', width: 14, align: 'center', editable: true },
@@ -603,6 +673,7 @@ export const SystemUsersPage: React.FC = () => {
       u.chucVu,
       u.donVi,
       u.maNhanSu,
+      u.email || '',
       u.gioiTinh,
       u.ngaySinh,
       u.hocHam || '—',
@@ -622,7 +693,7 @@ export const SystemUsersPage: React.FC = () => {
 
     const summaryRow = [
       `TỔNG CỘNG (${filteredUsers.length} cán bộ)`,
-      '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''
+      '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''
     ];
 
     const ws = createStyledWorksheet(
@@ -650,6 +721,7 @@ export const SystemUsersPage: React.FC = () => {
       { header: 'Chức vụ (*)', key: 'chuc_vu', width: 22, isYellow: true, align: 'left', editable: true },
       { header: 'Đơn vị (*)', key: 'don_vi', width: 28, isYellow: true, align: 'left', editable: true },
       { header: 'Mã nhân sự (*)', key: 'ma_nhan_su', width: 16, isYellow: true, align: 'center', editable: true },
+      { header: 'Email (@tdu.edu.vn)', key: 'email', width: 28, align: 'left', editable: true },
       { header: 'Giới tính', key: 'gioi_tinh', width: 12, align: 'center', editable: true },
       { header: 'Ngày tháng năm sinh', key: 'ngay_sinh', width: 16, align: 'center', editable: true },
       { header: 'Học hàm', key: 'hoc_ham', width: 14, align: 'center', editable: true },
@@ -669,13 +741,13 @@ export const SystemUsersPage: React.FC = () => {
 
     const sampleRows = [
       [
-        1, 'Nguyễn Văn An', 'Giảng viên cơ hữu', 'Khoa Công nghệ thông tin', 'TDU00123',
+        1, 'Nguyễn Văn An', 'Giảng viên cơ hữu', 'Khoa Công nghệ thông tin', 'TDU00123', 'nvan@tdu.edu.vn',
         'Nam', '15/08/1985', '', 'Tiến sĩ', 'Khoa học máy tính & HTTT',
         2018, '01/09/2019', 2007, '', '', 'Đã có', 'IELTS 6.5', 'Ứng dụng CNTT Nâng cao',
         'Cố vấn học tập K16 CNTT', 'Khoa Công nghệ thông tin'
       ],
       [
-        2, 'Trần Thị Mai', 'Phó Trưởng Khoa', 'Khoa Dược - Điều dưỡng', 'TDU00245',
+        2, 'Trần Thị Mai', 'Phó Trưởng Khoa', 'Khoa Dược - Điều dưỡng', 'TDU00245', 'ttmai@tdu.edu.vn',
         'Nữ', '20/11/1980', 'Phó Giáo sư', 'Tiến sĩ', 'Dược lý & Dược lâm sàng',
         2014, '01/10/2015', 2002, 2021, '', 'Đã có', 'B2 Châu Âu', 'MOS Excel Expert',
         'Chủ tịch HĐ Khoa học Khoa', 'Khoa Dược - Điều dưỡng'
@@ -699,24 +771,40 @@ export const SystemUsersPage: React.FC = () => {
     saveWorkbookToFile(workbook, 'TDU_Mau_Import_Nhan_Su_20_Cot.xlsx');
   };
 
-  // Clear all users from state and storage
+  // Clear all users from DB, state and storage
   const handleClearAllUsers = async () => {
+    if (!canDeleteUser) {
+      alert('Bạn không có quyền xóa toàn bộ danh sách người dùng!');
+      return;
+    }
     if (users.length === 0) return;
     const ok = await confirmDelete({
       title: 'CẢNH BÁO: XÓA TOÀN BỘ DANH SÁCH CÁN BỘ',
       targetName: `Toàn bộ ${users.length} cán bộ`,
       targetType: 'Làm sạch cơ sở dữ liệu nhân sự',
-      message: `Bạn có chắc chắn muốn xóa toàn bộ ${users.length} cán bộ trong danh sách hiện tại không? Thao tác này sẽ làm sạch hoàn toàn dữ liệu nhân sự cũ.`,
-      dangerNotice: 'HÀNH ĐỘNG NGUY HIỂM: Toàn bộ danh sách cán bộ, giảng viên và nhân viên sẽ bị xóa trắng.',
+      message: `Bạn có chắc chắn muốn xóa toàn bộ ${users.length} cán bộ trong danh sách hiện tại không? Thao tác này sẽ xóa trực tiếp trong CSDL (ngoại trừ tài khoản quản trị đang đăng nhập).`,
+      dangerNotice: 'HÀNH ĐỘNG NGUY HIỂM: Toàn bộ danh sách cán bộ, giảng viên và nhân viên sẽ bị xóa khỏi CSDL.',
       confirmText: 'Xóa toàn bộ cán bộ',
     });
     if (!ok) return;
 
-    setUsers([]);
     try {
+      const res = await fetch('/api/users/clear-all', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: getClientAuthHeaders(false),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        alert(json?.message || 'Không thể xóa toàn bộ danh sách cán bộ trong CSDL!');
+        return;
+      }
       localStorage.removeItem('tdu_system_users_v2');
+      await refreshUsersFromDb();
+      alert(json.message || 'Đã xóa danh sách cán bộ khỏi CSDL!');
     } catch (err) {
       console.error(err);
+      alert('Lỗi kết nối máy chủ khi xóa toàn bộ danh sách!');
     }
   };
 
@@ -769,6 +857,7 @@ export const SystemUsersPage: React.FC = () => {
           else if (nh.includes('donvikiemnhiem') || nh.includes('donvicongtackiemnhiem')) colMap['donViKiemNhiem'] = idx;
           else if (nh.includes('donvi') || nh.includes('khoa') || nh.includes('phongban') || nh.includes('bomon') || nh.includes('khoaphong')) colMap['donVi'] = idx;
           else if (nh.includes('manhansu') || nh.includes('macanbo') || nh.includes('magiangvien') || nh.includes('macb') || nh.includes('magv') || nh.includes('mans')) colMap['maNhanSu'] = idx;
+          else if (nh.includes('email') || nh.includes('thudientu') || nh === 'mail') colMap['email'] = idx;
           else if (nh.includes('gioitinh') || nh.includes('phai') || nh.includes('namnu')) colMap['gioiTinh'] = idx;
           else if (nh.includes('ngaythangnamsinh') || nh.includes('ngaysinh') || nh.includes('ngaythangnam') || nh.includes('namsinh')) colMap['ngaySinh'] = idx;
           else if (nh.includes('hochamhocvi') || nh.includes('hochamsovi') || nh.includes('hocvicham')) colMap['hocHamHocVi'] = idx;
@@ -830,6 +919,7 @@ export const SystemUsersPage: React.FC = () => {
             chucVu: getVal('chucVu') || 'Giảng viên',
             donVi: getVal('donVi') || 'Trường Đại học Tây Đô',
             maNhanSu: getVal('maNhanSu') || `TDU${String(100 + parsed.length + 1)}`,
+            email: getVal('email').toLowerCase(),
             gioiTinh,
             ngaySinh: getDateVal('ngaySinh'),
             hocHam,
@@ -872,34 +962,35 @@ export const SystemUsersPage: React.FC = () => {
 
   // Confirm and apply imported users
   const handleConfirmImport = async () => {
-    if (parsedImportUsers.length === 0) return;
-    if (overwriteExisting) {
-      setUsers(parsedImportUsers);
-    } else {
-      setUsers((prev) => {
-        const nextStt = prev.length;
-        const renumbered = parsedImportUsers.map((u, i) => ({ ...u, stt: nextStt + i + 1 }));
-        return [...prev, ...renumbered];
-      });
+    if (!canImportUser) {
+      alert('Bạn không có quyền import danh sách người dùng!');
+      return;
     }
+    if (parsedImportUsers.length === 0) return;
 
-    // Persist to MySQL backend if active
     try {
-      await fetch('/api/users/import', {
+      const res = await fetch('/api/users/import', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify({
           users: parsedImportUsers,
           overwrite: overwriteExisting,
         }),
       });
-    } catch {
-      // Backend offline fallback handled gracefully by setUsers & localStorage
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        alert(json?.message || 'Import vào CSDL thất bại!');
+        return;
+      }
+      const count = parsedImportUsers.length;
+      handleCloseImportModal();
+      await refreshUsersFromDb();
+      alert(json.message || `Import thành công! Đã nạp ${count} cán bộ vào CSDL.`);
+    } catch (err) {
+      console.warn('Lỗi import MySQL:', err);
+      alert('Lỗi kết nối máy chủ khi import danh sách cán bộ!');
     }
-
-    const count = parsedImportUsers.length;
-    handleCloseImportModal();
-    alert(`Import thành công! Đã nạp ${count} cán bộ vào hệ thống.`);
   };
 
   // Close import modal and reset state
@@ -931,44 +1022,52 @@ export const SystemUsersPage: React.FC = () => {
 
           {/* Action Buttons */}
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() => setIsImportModalOpen(true)}
-              className="h-[34px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-medium flex items-center gap-2 cursor-pointer shadow-2xs hover:shadow-xs transition-all"
-              title="Import danh sách cán bộ từ file Excel (18 cột)"
-            >
-              <Upload className="w-4 h-4" />
-              <span>Import Excel</span>
-            </button>
+            {canImportUser && (
+              <button
+                onClick={() => setIsImportModalOpen(true)}
+                className="h-[34px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-medium flex items-center gap-2 cursor-pointer shadow-2xs hover:shadow-xs transition-all"
+                title="Import danh sách cán bộ từ file Excel (20 cột)"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Import Excel</span>
+              </button>
+            )}
 
-            <button
-              onClick={handleDownloadTemplate}
-              className="h-[34px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer shadow-2xs transition-all"
-              title="Tải file mẫu Excel 18 cột theo chuẩn Đại học Tây Đô"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              <span>Tải mẫu</span>
-            </button>
+            {canImportUser && (
+              <button
+                onClick={handleDownloadTemplate}
+                className="h-[34px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer shadow-2xs transition-all"
+                title="Tải file mẫu Excel 20 cột theo chuẩn Đại học Tây Đô"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                <span>Tải mẫu</span>
+              </button>
+            )}
 
-            <button
-              onClick={handleExportExcel}
-              disabled={users.length === 0}
-              className={`h-[34px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12.5px] font-medium flex items-center gap-2 shadow-2xs transition-all ${
-                users.length === 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-              }`}
-              title="Xuất toàn bộ danh sách 20 cột ra file Excel"
-            >
-              <Download className="w-4 h-4 text-blue-600" />
-              <span>Xuất Excel</span>
-            </button>
+            {canExportUser && (
+              <button
+                onClick={handleExportExcel}
+                disabled={users.length === 0}
+                className={`h-[34px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[12.5px] font-medium flex items-center gap-2 shadow-2xs transition-all ${
+                  users.length === 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                }`}
+                title="Xuất toàn bộ danh sách 20 cột ra file Excel"
+              >
+                <Download className="w-4 h-4 text-blue-600" />
+                <span>Xuất Excel</span>
+              </button>
+            )}
 
-            <button
-              onClick={handleStartAddRow}
-              className="h-[34px] px-4 rounded-xl bg-[#005325] hover:bg-[#00421e] text-white text-[12.5px] font-medium flex items-center gap-2 cursor-pointer shadow-2xs hover:shadow-xs transition-all"
-              title="Thêm mới người dùng vào hệ thống"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Thêm mới</span>
-            </button>
+            {canAddUser && (
+              <button
+                onClick={handleStartAddRow}
+                className="h-[34px] px-4 rounded-xl bg-[#005325] hover:bg-[#00421e] text-white text-[12.5px] font-medium flex items-center gap-2 cursor-pointer shadow-2xs hover:shadow-xs transition-all"
+                title="Thêm mới người dùng vào hệ thống"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Thêm mới</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -980,7 +1079,7 @@ export const SystemUsersPage: React.FC = () => {
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
-            placeholder="Tìm theo họ tên, mã nhân sự, chuyên môn, chức vụ..."
+            placeholder="Tìm theo họ tên, mã nhân sự, email, chuyên môn, chức vụ..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-[12.5px] focus:outline-none focus:ring-1 focus:ring-blue-500 focus:bg-white"
@@ -1062,14 +1161,16 @@ export const SystemUsersPage: React.FC = () => {
                 </span>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleDeleteBatch}
-                  className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Xóa {selectedUserIds.length} cán bộ đã chọn</span>
-                </button>
+                {canDeleteUser && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteBatch}
+                    className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[12px] font-medium flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Xóa {selectedUserIds.length} cán bộ đã chọn</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedUserIds([])}
@@ -1082,7 +1183,7 @@ export const SystemUsersPage: React.FC = () => {
           )}
 
           <div className="overflow-x-auto max-h-[calc(100vh-280px)]">
-            <table className="w-full border-collapse text-left text-[12px] min-w-[2180px]">
+            <table className="w-full border-collapse text-left text-[12px] min-w-[2380px]">
               <thead className="bg-[#f1f5f9] text-slate-800 font-semibold sticky top-0 z-10 border-b border-slate-300">
                 <tr className="h-[38px]">
                   <th className="px-2 text-center border-r border-slate-300 w-[42px] sticky left-0 bg-[#f1f5f9] z-20">
@@ -1100,6 +1201,7 @@ export const SystemUsersPage: React.FC = () => {
                   <th className="px-2.5 text-center border-r border-slate-300 w-[45px]">Stt</th>
                   <th className="px-3 border-r border-slate-300 min-w-[170px]">Họ tên</th>
                   <th className="px-2.5 border-r border-slate-300 w-[100px]">Mã nhân sự</th>
+                  <th className="px-3 border-r border-slate-300 min-w-[200px]">Email (@tdu.edu.vn)</th>
                   <th className="px-3 border-r border-slate-300 min-w-[190px]">Chức vụ</th>
                   <th className="px-3 border-r border-slate-300 min-w-[190px]">Đơn vị</th>
                   <th className="px-2 text-center border-r border-slate-300 w-[65px]">Giới tính</th>
@@ -1159,6 +1261,20 @@ export const SystemUsersPage: React.FC = () => {
                           if (e.key === 'Escape') setIsAddingRow(false);
                         }}
                         className="w-full px-2 py-1 bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 font-mono text-[12px]"
+                      />
+                    </td>
+                    {/* Email (@tdu.edu.vn) */}
+                    <td className="px-2 border-r border-amber-200">
+                      <input
+                        type="email"
+                        placeholder="email@tdu.edu.vn"
+                        value={newRowData.email || ''}
+                        onChange={(e) => setNewRowData({ ...newRowData, email: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSaveNewRow();
+                          if (e.key === 'Escape') setIsAddingRow(false);
+                        }}
+                        className="w-full px-2 py-1 bg-white border border-slate-300 rounded focus:ring-1 focus:ring-blue-500 text-[12px]"
                       />
                     </td>
                     {/* Chức vụ */}
@@ -1359,7 +1475,7 @@ export const SystemUsersPage: React.FC = () => {
                 )}
                 {users.length === 0 ? (
                   <tr>
-                    <td colSpan={22} className="py-16 text-center">
+                    <td colSpan={23} className="py-16 text-center">
                       <div className="flex flex-col items-center justify-center max-w-lg mx-auto px-4">
                         <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-[#005325] border border-emerald-200 flex items-center justify-center mb-3 shadow-2xs">
                           <FileSpreadsheet className="w-8 h-8" />
@@ -1399,7 +1515,7 @@ export const SystemUsersPage: React.FC = () => {
                   </tr>
                 ) : filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={22} className="py-12 text-center text-slate-500">
+                    <td colSpan={23} className="py-12 text-center text-slate-500">
                       Không tìm thấy cán bộ, nhân sự nào phù hợp với bộ lọc hiện tại.
                     </td>
                   </tr>
@@ -1445,6 +1561,15 @@ export const SystemUsersPage: React.FC = () => {
                       {/* Mã nhân sự */}
                       <td className="px-2.5 font-normal text-slate-600 border-r border-slate-200 whitespace-nowrap">
                         {user.maNhanSu}
+                      </td>
+
+                      {/* Email (@tdu.edu.vn) */}
+                      <td className="px-3 font-normal text-slate-700 border-r border-slate-200 whitespace-nowrap">
+                        {user.email ? (
+                          <span className="font-mono text-[11.5px] text-blue-700">{user.email}</span>
+                        ) : (
+                          <span className="text-[11px] italic text-amber-600">Chưa có email</span>
+                        )}
                       </td>
 
                       {/* Chức vụ */}
@@ -1540,17 +1665,19 @@ export const SystemUsersPage: React.FC = () => {
                           <button
                             onClick={() => handleOpenDrawer(user)}
                             className="w-7 h-7 rounded-lg flex items-center justify-center bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 cursor-pointer transition-colors"
-                            title="Xem chi tiết & Chỉnh sửa hồ sơ nhân sự"
+                            title={canEditUser ? 'Xem chi tiết & Chỉnh sửa hồ sơ nhân sự' : 'Xem chi tiết hồ sơ nhân sự'}
                           >
-                            <Edit3 className="w-3.5 h-3.5" />
+                            {canEditUser ? <Edit3 className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                           </button>
-                          <button
-                            onClick={() => handleDeleteUser(user.id)}
-                            className="w-7 h-7 rounded-lg flex items-center justify-center bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 cursor-pointer transition-colors"
-                            title="Xóa hồ sơ"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {canDeleteUser && (
+                            <button
+                              onClick={() => handleDeleteUser(user.id)}
+                              className="w-7 h-7 rounded-lg flex items-center justify-center bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 cursor-pointer transition-colors"
+                              title="Xóa hồ sơ"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1696,6 +1823,17 @@ export const SystemUsersPage: React.FC = () => {
                       required
                       value={formData.maNhanSu || ''}
                       onChange={(e) => setFormData({ ...formData, maNhanSu: e.target.value })}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-mono focus:ring-1 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-600 font-medium mb-1">Email (@tdu.edu.vn / SSO)</label>
+                    <input
+                      type="email"
+                      placeholder="vd: nvan@tdu.edu.vn"
+                      value={formData.email || ''}
+                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                       className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-mono focus:ring-1 focus:ring-blue-500"
                     />
                   </div>
@@ -2263,6 +2401,17 @@ export const SystemUsersPage: React.FC = () => {
                     </div>
 
                     <div>
+                      <label className="block text-slate-600 font-semibold mb-1 text-[12.5px]">Email (@tdu.edu.vn / SSO)</label>
+                      <input
+                        type="email"
+                        placeholder="vd: pvtien@tdu.edu.vn"
+                        value={drawerFormData.email || ''}
+                        onChange={(e) => setDrawerFormData({ ...drawerFormData, email: e.target.value })}
+                        className="w-full h-[38px] px-3.5 bg-white border border-slate-300 rounded-xl font-mono focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:outline-none text-[13px]"
+                      />
+                    </div>
+
+                    <div>
                       <label className="block text-slate-600 font-semibold mb-1 text-[12.5px]">Giới tính</label>
                       <select
                         value={drawerFormData.gioiTinh || 'Nam'}
@@ -2475,19 +2624,23 @@ export const SystemUsersPage: React.FC = () => {
 
               {/* Drawer Footer */}
               <div className="bg-white border-t border-slate-200 px-8 py-4.5 flex items-center justify-between shrink-0">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const success = await handleDeleteUser(drawerUser.id);
-                    if (success) {
-                      handleCloseDrawer();
-                    }
-                  }}
-                  className="px-4 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[13px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>Xóa hồ sơ</span>
-                </button>
+                {canDeleteUser ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const success = await handleDeleteUser(drawerUser.id);
+                      if (success) {
+                        handleCloseDrawer();
+                      }
+                    }}
+                    className="px-4 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[13px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Xóa hồ sơ</span>
+                  </button>
+                ) : (
+                  <div />
+                )}
 
                 <div className="flex items-center gap-3">
                   <button
@@ -2497,14 +2650,16 @@ export const SystemUsersPage: React.FC = () => {
                   >
                     Đóng
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSaveDrawer()}
-                    className="px-6 py-2.5 rounded-xl bg-[#005325] hover:bg-[#00421e] text-white text-[13px] font-medium flex items-center gap-2 cursor-pointer shadow-xs transition-colors"
-                  >
-                    <Check className="w-4 h-4" />
-                    <span>Lưu thay đổi</span>
-                  </button>
+                  {canEditUser && (
+                    <button
+                      type="button"
+                      onClick={() => handleSaveDrawer()}
+                      className="px-6 py-2.5 rounded-xl bg-[#005325] hover:bg-[#00421e] text-white text-[13px] font-medium flex items-center gap-2 cursor-pointer shadow-xs transition-colors"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Lưu thay đổi</span>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

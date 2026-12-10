@@ -1,4 +1,9 @@
 import { DepartmentUnit, TeachingRecord, UserAccount, UserRole } from '../types';
+import {
+  ALL_CANONICAL_PERMISSION_IDS,
+  getDefaultDisabledPermissionsForRole,
+  normalizePermissionIdList,
+} from '../data/permissionCatalog';
 
 export interface EffectiveUserScope {
   isSuperAdmin: boolean;
@@ -10,6 +15,9 @@ export interface EffectiveUserScope {
   isTuyenSinh: boolean;
   isCVHT: boolean;
   isGiangVien: boolean;
+
+  // Danh sách mã quyền chi tiết đang được kích hoạt từ ma trận Vai trò & Phân quyền
+  enabledPermissions: string[];
 
   // Quyền hiển thị trên Sidebar & HomePage
   canViewDanhMucGroup: boolean;
@@ -34,6 +42,29 @@ export interface EffectiveUserScope {
   defaultDepartment: DepartmentUnit;
   defaultOtherDutiesTab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' | 'nhat_ky';
 }
+
+export const hasPermission = (
+  scope: Pick<EffectiveUserScope, 'isSuperAdmin' | 'enabledPermissions'> | undefined,
+  permId: string
+): boolean => {
+  if (!scope) return false;
+  if (Array.isArray(scope.enabledPermissions) && scope.enabledPermissions.includes(permId)) {
+    return true;
+  }
+  // Bảo đảm Quản trị viên không tự khóa quyền xem & điều chỉnh ma trận Vai trò phân quyền
+  if (
+    scope.isSuperAdmin &&
+    (permId === 'ht_pq_xem_ds' || permId === 'ht_pq_gan_quyen' || permId === 'ht_pq_tao_vai_tro')
+  ) {
+    return true;
+  }
+  return false;
+};
+
+export const hasAnyPermission = (
+  scope: Pick<EffectiveUserScope, 'isSuperAdmin' | 'enabledPermissions'> | undefined,
+  permIds: string[]
+): boolean => permIds.some((id) => hasPermission(scope, id));
 
 const isUserInCustomAdminStorage = (email: string, staffCode: string): boolean => {
   if (typeof window === 'undefined') return false;
@@ -69,9 +100,16 @@ const isUserInCustomAdminStorage = (email: string, staffCode: string): boolean =
 
 /**
  * Chuẩn hóa tập quyền hiển thị menu & điều hướng mặc định cho tất cả tài khoản/phân hệ TDU.
+ * Kết hợp đồng bộ giữa vai trò phiên đăng nhập và cấu hình ma trận Vai trò & Phân quyền theo group (`tdu_roles_state_v3`).
  */
 export const resolveEffectiveUserScope = (
-  currentAccount?: Partial<UserAccount> & { roles?: string[]; vaiTroCode?: string; donVi?: string; maNhanSu?: string },
+  currentAccount?: Partial<UserAccount> & {
+    roles?: string[];
+    vaiTroCode?: string;
+    donVi?: string;
+    maNhanSu?: string;
+    permissions?: string[];
+  },
   currentRole?: UserRole
 ): EffectiveUserScope => {
   const email = (currentAccount?.email || '').toLowerCase().trim();
@@ -79,8 +117,47 @@ export const resolveEffectiveUserScope = (
   const chucVu = (currentAccount?.chucVu || currentAccount?.assignedModule || '').toLowerCase().trim();
   const roleType = String(currentAccount?.role || '').toLowerCase();
   const staffCode = (currentAccount?.maGV || currentAccount?.maNhanSu || '').toLowerCase().trim();
-  const userRoles: string[] = Array.isArray(currentAccount?.roles) ? currentAccount.roles : [];
+  const sessionRoles: string[] = Array.isArray(currentAccount?.roles)
+    ? currentAccount!.roles!.map((r) => String(r || '').trim().toUpperCase()).filter(Boolean)
+    : [];
 
+  // Đọc thêm vai trò mà user là thành viên trong tdu_roles_state_v3 & tdu_custom_role_members
+  const memberRoleCodes = new Set<string>(sessionRoles);
+  let cachedRolesList: any[] = [];
+  if (typeof window !== 'undefined') {
+    try {
+      const customRoles = JSON.parse(localStorage.getItem('tdu_custom_role_members') || '{}');
+      for (const [roleKey, members] of Object.entries(customRoles)) {
+        if (!Array.isArray(members)) continue;
+        const hit = (members as any[]).some(
+          (m) =>
+            (m?.email && email && String(m.email).toLowerCase().trim() === email) ||
+            (m?.code && staffCode && String(m.code).toLowerCase().trim() === staffCode)
+        );
+        if (hit) {
+          memberRoleCodes.add(String(roleKey).trim().toUpperCase());
+        }
+      }
+
+      const fullRolesCache = JSON.parse(localStorage.getItem('tdu_roles_state_v3') || '[]');
+      if (Array.isArray(fullRolesCache)) {
+        cachedRolesList = fullRolesCache;
+        for (const r of fullRolesCache) {
+          const members = Array.isArray(r?.members) ? r.members : [];
+          const hit = members.some(
+            (m: any) =>
+              (m?.email && email && String(m.email).toLowerCase().trim() === email) ||
+              (m?.code && staffCode && String(m.code).toLowerCase().trim() === staffCode)
+          );
+          if (hit && (r?.code || r?.id)) {
+            memberRoleCodes.add(String(r.code || r.id).trim().toUpperCase());
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const userRoles = Array.from(memberRoleCodes);
   const isCustomSuperAdmin = isUserInCustomAdminStorage(email, staffCode);
 
   // 1. Quản trị viên hệ thống (Toàn quyền)
@@ -93,6 +170,7 @@ export const resolveEffectiveUserScope = (
     roleType === 'admin' ||
     userRoles.includes('QUAN_TRI_VIEN_HE_THONG') ||
     userRoles.includes('SUPER_ADMIN') ||
+    userRoles.includes('PHONG_CONG_NGHE_THONG_TIN') ||
     isCustomSuperAdmin;
 
   // 2. Phòng Quản lý Đào tạo (chỉ thấy Thanh toán giờ giảng)
@@ -103,7 +181,7 @@ export const resolveEffectiveUserScope = (
       dept.includes('đào tạo') ||
       dept.includes('dao tao'));
 
-  // 3. Phòng Quản lý khoa học & HTQT (chỉ thấy Nghiên cứu khoa học 3 tab)
+  // 3. Phòng Quản lý khoa học & HTQT
   const isQLKH =
     !isSuperAdmin &&
     !isDaoTao &&
@@ -113,7 +191,7 @@ export const resolveEffectiveUserScope = (
       dept.includes('qlkh') ||
       dept.includes('hợp tác quốc tế'));
 
-  // 4. Phòng Tài chính - Kế hoạch (xem nghiệp vụ thanh toán, ngoại trừ Hệ thống)
+  // 4. Phòng Tài chính - Kế hoạch
   const isTaiChinh =
     !isSuperAdmin &&
     !isDaoTao &&
@@ -123,13 +201,14 @@ export const resolveEffectiveUserScope = (
       dept.includes('kế hoạch') ||
       dept.includes('tai chinh'));
 
-  // 5. Trung tâm Khảo thí & ĐBCL (Trung tâm Kiểm tra và Đảm bảo chất lượng giáo dục -> chỉ thấy Coi thi, chấm bài, ra đề)
+  // 5. Trung tâm Khảo thí & ĐBCL
   const isKhaoThi =
     !isSuperAdmin &&
     !isDaoTao &&
     !isQLKH &&
     !isTaiChinh &&
     (userRoles.includes('TT_KHAO_THI') ||
+      userRoles.includes('TT_KT_DBCLGD') ||
       userRoles.includes('KHAO_THI') ||
       dept.includes('khảo thí') ||
       dept.includes('khao thi') ||
@@ -140,7 +219,7 @@ export const resolveEffectiveUserScope = (
       chucVu.includes('khảo thí') ||
       chucVu.includes('đảm bảo chất lượng'));
 
-  // 6. Phòng Tuyển sinh & Truyền thông (Chuyên viên tuyển sinh -> chỉ thấy Tuyển sinh)
+  // 6. Phòng Tuyển sinh & Truyền thông
   const isTuyenSinh =
     !isSuperAdmin &&
     !isDaoTao &&
@@ -149,11 +228,12 @@ export const resolveEffectiveUserScope = (
     !isKhaoThi &&
     (userRoles.includes('TUYEN_SINH') ||
       userRoles.includes('PHONG_TUYEN_SINH') ||
+      userRoles.includes('PHONG_TUYEN_SINH_TRUYEN_THONG') ||
       dept.includes('tuyển sinh') ||
       dept.includes('tuyen sinh') ||
       chucVu.includes('tuyển sinh'));
 
-  // 7. Phòng Công tác chính trị - Quản lý sinh viên (chỉ thấy Cố vấn học tập)
+  // 7. Phòng Công tác chính trị - Quản lý sinh viên (CVHT)
   const isCVHT =
     !isSuperAdmin &&
     !isDaoTao &&
@@ -163,6 +243,7 @@ export const resolveEffectiveUserScope = (
     !isTuyenSinh &&
     (userRoles.includes('UPLOAD_CVHT') ||
       userRoles.includes('CO_VAN_HOC_TAP') ||
+      userRoles.includes('PHONG_CTCT_QLSV') ||
       dept.includes('ctct') ||
       dept.includes('qlsv') ||
       dept.includes('công tác chính trị') ||
@@ -188,7 +269,7 @@ export const resolveEffectiveUserScope = (
       chucVu.includes('thư ký khoa') ||
       (dept.startsWith('khoa') && chucVu.includes('chuyên viên')));
 
-  // 9. Giảng viên (chỉ thấy Tra cứu cá nhân & xác nhận)
+  // 9. Giảng viên
   const isGiangVien =
     !isSuperAdmin &&
     !isDaoTao &&
@@ -206,45 +287,130 @@ export const resolveEffectiveUserScope = (
       dept.startsWith('khoa') ||
       roleType === 'lecturer');
 
-  const canViewThanhToanGioGiang = isSuperAdmin || isTaiChinh || isDaoTao;
+  // Tính tập quyền chi tiết thực tế từ ma trận Vai trò & Phân quyền theo group
+  const effectivePermSet = new Set<string>();
+  const matchedRolesFromCache = cachedRolesList.filter((r: any) => {
+    const rCode = String(r?.code || '').trim().toUpperCase();
+    const rId = String(r?.id || '').trim().toUpperCase();
+    const isMember =
+      Array.isArray(r?.members) &&
+      r.members.some(
+        (m: any) =>
+          (m?.email && email && String(m.email).toLowerCase().trim() === email) ||
+          (m?.code && staffCode && String(m.code).toLowerCase().trim() === staffCode)
+      );
+    if (isMember) return true;
+    if (rCode && userRoles.includes(rCode)) return true;
+    if (rId && userRoles.includes(rId)) return true;
+    if (rCode === 'TT_KT_DBCLGD' && isKhaoThi) return true;
+    if (rCode === 'PHONG_TUYEN_SINH_TRUYEN_THONG' && isTuyenSinh) return true;
+    if (rCode === 'PHONG_CTCT_QLSV' && isCVHT) return true;
+    if (rCode === 'PHONG_QUAN_LY_DAO_TAO' && isDaoTao) return true;
+    if (rCode === 'PHONG_TAI_CHINH_KE_HOACH' && isTaiChinh) return true;
+    if (rCode === 'QUAN_TRI_VIEN_HE_THONG' && isSuperAdmin) return true;
+    if (rCode === 'GIANG_VIEN' && isGiangVien) return true;
+    return false;
+  });
+
+  if (matchedRolesFromCache.length > 0) {
+    for (const r of matchedRolesFromCache) {
+      const disabledIds = new Set(normalizePermissionIdList(Array.isArray(r?.disabledPermissions) ? r.disabledPermissions : []));
+      for (const id of ALL_CANONICAL_PERMISSION_IDS) {
+        if (!disabledIds.has(id)) {
+          effectivePermSet.add(id);
+        }
+      }
+    }
+  } else {
+    // Fallback khi chưa từng mở/cache ma trận vai trò: dùng quyền mặc định chuẩn theo vai trò + quyền từ session DB
+    const sessionDbPerms = normalizePermissionIdList(
+      Array.isArray(currentAccount?.permissions) ? currentAccount!.permissions! : []
+    );
+    if (sessionDbPerms.length > 0) {
+      sessionDbPerms.forEach((p) => effectivePermSet.add(p));
+    } else {
+      const fallbackRoleCode = isSuperAdmin
+        ? 'QUAN_TRI_VIEN_HE_THONG'
+        : isDaoTao
+        ? 'PHONG_QUAN_LY_DAO_TAO'
+        : isTaiChinh
+        ? 'PHONG_TAI_CHINH_KE_HOACH'
+        : isKhaoThi
+        ? 'TT_KT_DBCLGD'
+        : isTuyenSinh
+        ? 'PHONG_TUYEN_SINH_TRUYEN_THONG'
+        : isCVHT
+        ? 'PHONG_CTCT_QLSV'
+        : isChuyenVienKhoa
+        ? 'CHUYEN_VIEN_KHOA'
+        : userRoles[0] || 'GIANG_VIEN';
+      const defaultDisabled = new Set(getDefaultDisabledPermissionsForRole(fallbackRoleCode, dept));
+      for (const id of ALL_CANONICAL_PERMISSION_IDS) {
+        if (!defaultDisabled.has(id)) effectivePermSet.add(id);
+      }
+    }
+  }
+
+  // Với tài khoản Chuyên viên Khoa mặc định chưa có role riêng trong bảng vai_tro, giữ quyền Khoa quản lý nếu chưa bị tắt
+  if (isChuyenVienKhoa && matchedRolesFromCache.length === 0) {
+    ALL_CANONICAL_PERMISSION_IDS.filter(
+      (id) => id.startsWith('ctk_cm_') || id.startsWith('ctk_cvht_') || id.startsWith('ctk_nk_')
+    ).forEach((id) => effectivePermSet.add(id));
+  }
+
+  // Luôn giữ tối thiểu quyền vào trang Vai trò cho Super Admin để không tự khóa
+  if (isSuperAdmin) {
+    effectivePermSet.add('ht_pq_xem_ds');
+    effectivePermSet.add('ht_pq_gan_quyen');
+    effectivePermSet.add('ht_pq_tao_vai_tro');
+  }
+
+  const enabledPermissions = Array.from(effectivePermSet);
+  const hasAny = (prefixesOrIds: string[]) =>
+    enabledPermissions.some((p) => prefixesOrIds.some((x) => (x.endsWith('_') ? p.startsWith(x) : p === x)));
+
+  const canViewThanhToanGioGiang = hasAny(['gg_']);
   const canViewNCKH = false;
-  const canViewOtherTongQuat = isSuperAdmin || isTaiChinh;
-  const canViewOtherKhaoThi = isSuperAdmin || isTaiChinh || isKhaoThi;
-  const canViewOtherTuyenSinh = isSuperAdmin || isTaiChinh || isTuyenSinh;
-  // Cố vấn học tập đã được gom chung vào Khoa quản lý
+  const canViewOtherKhaoThi = hasAny(['ctk_kt_']);
+  const canViewOtherTuyenSinh = hasAny(['ctk_ts_']);
   const canViewOtherCVHT = false;
-  const canViewOtherKhoaQuanLy = isSuperAdmin || isTaiChinh || isChuyenVienKhoa || isCVHT;
+  const canViewOtherKhoaQuanLy = hasAny(['ctk_cm_', 'ctk_cvht_']);
+  const canViewOtherTongQuat =
+    isSuperAdmin ||
+    isTaiChinh ||
+    (canViewOtherKhaoThi && canViewOtherTuyenSinh && canViewOtherKhoaQuanLy);
 
   const canViewCongTacKhacGroup =
     canViewOtherTongQuat ||
     canViewOtherKhaoThi ||
     canViewOtherTuyenSinh ||
-    canViewOtherKhoaQuanLy;
+    canViewOtherKhoaQuanLy ||
+    hasAny(['ctk_nk_']);
 
   const canViewDanhMucGroup =
     canViewThanhToanGioGiang || canViewNCKH || canViewCongTacKhacGroup;
 
-  const canViewThanhToanGroup = isSuperAdmin || isTaiChinh;
-  const canViewTraCuuCaNhan = isSuperAdmin || isTaiChinh || isGiangVien;
-  const canViewQuanLyPhanHoi = isSuperAdmin || isTaiChinh;
-  const canViewTraCuuGroup = canViewTraCuuCaNhan || canViewQuanLyPhanHoi;
-  const canViewBaoCaoGroup = isSuperAdmin || isTaiChinh;
-  const canViewHeThongGroup = isSuperAdmin;
+  const canViewThanhToanGroup = hasAny(['tt_ql_', 'tt_chi_tra_']);
+  const canViewTraCuuCaNhan = hasAny(['tc_gv_']);
+  const canViewQuanLyPhanHoi = hasAny(['ph_xem_ds', 'ph_xu_ly_dinh_chinh', 'ph_tu_choi']);
+  const canViewTraCuuGroup = canViewTraCuuCaNhan || canViewQuanLyPhanHoi || hasAny(['ph_gui_moi']);
+  const canViewBaoCaoGroup = hasAny(['bc_th_', 'bc_bb_']);
+  const canViewHeThongGroup = isSuperAdmin || hasAny(['ht_nd_', 'ht_pq_', 'ht_ch_', 'ht_nk_']);
 
   let defaultSidebarItem = 'trang_chu';
   let defaultDepartment: DepartmentUnit = 'dao_tao';
   let defaultOtherDutiesTab: 'tong_quan' | 'mau_import' | 'xem_chi_tiet' | 'nhat_ky' = 'xem_chi_tiet';
 
-  if (isDaoTao) {
+  if (isDaoTao || (!canViewCongTacKhacGroup && canViewThanhToanGioGiang && !canViewThanhToanGroup)) {
     defaultSidebarItem = 'ke_khai_upload';
     defaultDepartment = 'dao_tao';
-  } else if (isKhaoThi || isTuyenSinh || isChuyenVienKhoa || isCVHT) {
+  } else if (canViewCongTacKhacGroup && !isSuperAdmin && !isTaiChinh) {
     defaultSidebarItem = 'ke_khai_upload';
     defaultDepartment = 'cong_tac_khac';
     defaultOtherDutiesTab = 'xem_chi_tiet';
   } else if (isTaiChinh) {
     defaultSidebarItem = 'tong_thanh_toan';
-  } else if (isGiangVien || isQLKH) {
+  } else if ((isGiangVien || isQLKH) && canViewTraCuuCaNhan) {
     defaultSidebarItem = 'tra_cuu_giang_vien';
   }
 
@@ -258,6 +424,7 @@ export const resolveEffectiveUserScope = (
     isTuyenSinh,
     isCVHT,
     isGiangVien,
+    enabledPermissions,
     canViewDanhMucGroup,
     canViewThanhToanGioGiang,
     canViewNCKH,

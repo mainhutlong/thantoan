@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useConfirmDelete } from '../context/ConfirmDialogContext';
+import { getClientAuthHeaders } from '../utils/authHeaders';
 import {
   Sliders,
   Calendar,
@@ -229,15 +230,22 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
       try {
         const res = await fetch(`/api/job-duties/${encodeURIComponent(editingDuty.id)}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: getClientAuthHeaders(true),
           body: JSON.stringify(payload),
         });
-        const data = await res.json();
-        if (data && data.success && data.data) {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.success) {
+          alert(data?.message || 'Không thể cập nhật Mã CV vào CSDL!');
+          return;
+        }
+        if (data.data) {
           updatedFromApi = data.data;
         }
       } catch (err) {
         console.warn('Lỗi cập nhật Mã CV vào MySQL:', err);
+        alert('Lỗi kết nối máy chủ khi cập nhật Mã CV!');
+        return;
       }
 
       setJobDuties((prev) =>
@@ -260,15 +268,22 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
       try {
         const res = await fetch('/api/job-duties', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers: getClientAuthHeaders(true),
           body: JSON.stringify(payload),
         });
-        const data = await res.json();
-        if (data && data.success && data.data) {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.success) {
+          alert(data?.message || 'Không thể thêm Mã CV mới vào CSDL!');
+          return;
+        }
+        if (data.data) {
           createdFromApi = data.data;
         }
       } catch (err) {
         console.warn('Lỗi thêm Mã CV vào MySQL:', err);
+        alert('Lỗi kết nối máy chủ khi thêm Mã CV!');
+        return;
       }
 
       const newDuty: JobDutyItem = createdFromApi || {
@@ -295,14 +310,20 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
     if (!ok) return;
 
     try {
-      const res = await fetch(`/api/job-duties/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (data && !data.success) {
-        alert(data.message || 'Không thể xóa Mã CV này!');
+      const res = await fetch(`/api/job-duties/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: getClientAuthHeaders(false),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        alert(data?.message || 'Không thể xóa Mã CV này!');
         return;
       }
     } catch (err) {
       console.warn('Lỗi xóa Mã CV trong MySQL:', err);
+      alert('Lỗi kết nối máy chủ khi xóa Mã CV!');
+      return;
     }
 
     setJobDuties((prev) => prev.filter((d) => d.id !== id).map((d, idx) => ({ ...d, stt: idx + 1 })));
@@ -313,17 +334,24 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
   const handleToggleDutyStatus = async (id: string) => {
     const target = jobDuties.find((d) => d.id === id);
     const nextStatus = target?.trangThai === 'active' ? 'inactive' : 'active';
-    setJobDuties((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, trangThai: nextStatus } : d))
-    );
     try {
-      await fetch(`/api/job-duties/${encodeURIComponent(id)}/status`, {
+      const res = await fetch(`/api/job-duties/${encodeURIComponent(id)}/status`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: getClientAuthHeaders(true),
         body: JSON.stringify({ trangThai: nextStatus }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        alert(data?.message || 'Không thể cập nhật trạng thái Mã CV!');
+        return;
+      }
+      setJobDuties((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, trangThai: nextStatus } : d))
+      );
     } catch (err) {
       console.warn('Lỗi cập nhật trạng thái Mã CV trong MySQL:', err);
+      alert('Lỗi kết nối máy chủ khi cập nhật trạng thái Mã CV!');
     }
   };
 
@@ -339,15 +367,24 @@ export const SystemConfigPage: React.FC<SystemConfigPageProps> = ({
     if (!ok) return;
 
     try {
-      const res = await fetch('/api/job-duties/reset', { method: 'POST' });
-      const data = await res.json();
-      if (data && data.success && Array.isArray(data.data)) {
+      const res = await fetch('/api/job-duties/reset', {
+        method: 'POST',
+        credentials: 'include',
+        headers: getClientAuthHeaders(false),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        alert(data?.message || 'Không thể khôi phục danh mục Mã CV!');
+        return;
+      }
+      if (Array.isArray(data.data)) {
         setJobDuties(data.data);
       } else {
         setJobDuties(INITIAL_JOB_DUTIES);
       }
     } catch {
-      setJobDuties(INITIAL_JOB_DUTIES);
+      alert('Lỗi kết nối máy chủ khi khôi phục danh mục Mã CV!');
+      return;
     }
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2500);

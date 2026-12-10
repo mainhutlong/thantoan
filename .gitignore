@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+thantoan_source_handoff.zip
+THONG_TIN_GUI_RIENG_CAU_HINH.txt

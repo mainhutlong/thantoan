@@ -122,6 +122,14 @@ export const Header: React.FC<HeaderProps> = ({
     return parts[parts.length - 1].charAt(0).toUpperCase();
   };
 
+  const [rolesVersion, setRolesVersion] = useState(0);
+
+  useEffect(() => {
+    const onRolesUpdated = () => setRolesVersion((v) => v + 1);
+    window.addEventListener('tdu-roles-updated', onRolesUpdated);
+    return () => window.removeEventListener('tdu-roles-updated', onRolesUpdated);
+  }, []);
+
   // Lấy danh sách các vai trò thực tế mà tài khoản hiện tại ĐÃ ĐƯỢC PHÂN QUYỀN
   const userAssignedRoles = useMemo(() => {
     const email = (userEmail || '').toLowerCase().trim();
@@ -363,7 +371,7 @@ export const Header: React.FC<HeaderProps> = ({
     }
 
     return result;
-  }, [userEmail, userStaffCode, matchedStaff, currentRole]);
+  }, [userEmail, userStaffCode, matchedStaff, currentRole, rolesVersion]);
 
   const currentRoleOption =
     userAssignedRoles.find((r) => r.userRole === currentRole) ||

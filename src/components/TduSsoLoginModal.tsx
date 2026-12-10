@@ -17,6 +17,11 @@ export const TduSsoLoginModal: React.FC<TduSsoLoginModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [successUser, setSuccessUser] = useState<any | null>(null);
+  const [allowDevLogin, setAllowDevLogin] = useState<boolean>(Boolean(import.meta.env.DEV));
+  const [googleClientId, setGoogleClientId] = useState<string>(
+    import.meta.env.VITE_GOOGLE_CLIENT_ID ||
+      '982263119129-t48l28gbvtkp3c4thtgjk91f2cnbrn7d.apps.googleusercontent.com'
+  );
 
   useEffect(() => {
     if (!isOpen) {
@@ -25,16 +30,24 @@ export const TduSsoLoginModal: React.FC<TduSsoLoginModalProps> = ({
       return;
     }
 
+    fetch('/api/auth/config', { credentials: 'include' })
+      .then((r) => r.json())
+      .then((cfg) => {
+        if (cfg?.success) {
+          if (typeof cfg.allowDevLogin === 'boolean') setAllowDevLogin(cfg.allowDevLogin);
+          if (cfg.googleClientId) setGoogleClientId(cfg.googleClientId);
+        }
+      })
+      .catch(() => {});
+
     // Khởi tạo Google Identity Services nếu có Client ID
     try {
       /* global google */
       // @ts-ignore
-      if (typeof window !== 'undefined' && window.google) {
-        // @ts-ignore
-        const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || 'your-google-client-id.apps.googleusercontent.com';
+      if (typeof window !== 'undefined' && window.google?.accounts?.id) {
         // @ts-ignore
         window.google.accounts.id.initialize({
-          client_id: clientId,
+          client_id: googleClientId,
           callback: async (response: any) => {
             setIsLoading(true);
             setErrorMsg(null);
@@ -42,17 +55,18 @@ export const TduSsoLoginModal: React.FC<TduSsoLoginModalProps> = ({
               const res = await fetch('/api/auth/google-sso', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
                 body: JSON.stringify({ credential: response.credential }),
               });
               const data = await res.json();
-              if (data.success) {
+              if (res.ok && data.success) {
                 localStorage.setItem('tdu_token', data.token);
                 localStorage.setItem('tdu_auth_user', JSON.stringify(data.user));
                 setSuccessUser(data.user);
                 setTimeout(() => {
                   onLoginSuccess(data.user);
                   onClose();
-                }, 1000);
+                }, 800);
               } else {
                 setErrorMsg(data.message || 'Đăng nhập SSO thất bại');
               }
@@ -66,6 +80,7 @@ export const TduSsoLoginModal: React.FC<TduSsoLoginModalProps> = ({
 
         const btnContainer = document.getElementById('google-sso-btn');
         if (btnContainer) {
+          btnContainer.innerHTML = '';
           // @ts-ignore
           window.google.accounts.id.renderButton(btnContainer, {
             theme: 'outline',
@@ -79,10 +94,14 @@ export const TduSsoLoginModal: React.FC<TduSsoLoginModalProps> = ({
     } catch (e) {
       console.warn('Google GSI chưa sẵn sàng:', e);
     }
-  }, [isOpen]);
+  }, [isOpen, googleClientId]);
 
-  // Xử lý đăng nhập bằng Email cán bộ TDU (Gọi API Backend kiểm tra CSDL MySQL)
+  // Xử lý đăng nhập nhanh ở môi trường dev
   const handleEmailLogin = async (targetEmail: string) => {
+    if (!allowDevLogin) {
+      setErrorMsg('Môi trường vận hành chỉ hỗ trợ đăng nhập Google SSO.');
+      return;
+    }
     const email = targetEmail.trim().toLowerCase();
     if (!email) {
       setErrorMsg('Vui lòng nhập địa chỉ email cán bộ!');
@@ -101,19 +120,20 @@ export const TduSsoLoginModal: React.FC<TduSsoLoginModalProps> = ({
       const res = await fetch('/api/auth/dev-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ email }),
       });
 
       const data = await res.json();
 
-      if (data.success) {
+      if (res.ok && data.success) {
         localStorage.setItem('tdu_token', data.token);
         localStorage.setItem('tdu_auth_user', JSON.stringify(data.user));
         setSuccessUser(data.user);
         setTimeout(() => {
           onLoginSuccess(data.user);
           onClose();
-        }, 1200);
+        }, 800);
       } else {
         setErrorMsg(data.message || 'Không tìm thấy tài khoản trong CSDL MySQL!');
       }
@@ -173,78 +193,56 @@ export const TduSsoLoginModal: React.FC<TduSsoLoginModalProps> = ({
             </div>
           )}
 
-          {/* Option 1: Nút Google SSO chính thức */}
-          <div className="space-y-2.5 text-center">
-            <div className="flex justify-center" id="google-sso-btn"></div>
-          </div>
-
-          <div className="relative flex py-1 items-center">
-            <div className="flex-grow border-t border-slate-200"></div>
-            <span className="flex-shrink mx-3 text-slate-400 text-[11px] uppercase font-semibold">
-              HOẶC ĐĂNG NHẬP TRỰC TIẾP
-            </span>
-            <div className="flex-grow border-t border-slate-200"></div>
-          </div>
-
-          {/* Option 2: Nhập email trường */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleEmailLogin(emailInput);
-            }}
-            className="space-y-3"
-          >
-            <div>
-              <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">
-                Email Cán bộ / Giảng viên TDU
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  required
-                  placeholder="ví dụ: mnlong@tdu.edu.vn"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  className="w-full h-10 pl-10 pr-3.5 bg-slate-50 border border-slate-300 rounded-xl text-[13px] text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                />
+              {/* Option 1: Nút Google SSO chính thức */}
+              <div className="space-y-2.5 text-center">
+                <div className="flex justify-center" id="google-sso-btn"></div>
               </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full h-10 rounded-xl bg-[#005325] hover:bg-[#00421e] disabled:opacity-50 text-white font-medium text-[13px] flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>{isLoading ? 'Đang xác thực...' : 'Xác thực & Đăng nhập'}</span>
-            </button>
-          </form>
+              {allowDevLogin && (
+                <>
+                  <div className="relative flex py-1 items-center">
+                    <div className="flex-grow border-t border-slate-200"></div>
+                    <span className="flex-shrink mx-3 text-slate-400 text-[11px] uppercase font-semibold">
+                      HOẶC ĐĂNG NHẬP NHANH (DEV)
+                    </span>
+                    <div className="flex-grow border-t border-slate-200"></div>
+                  </div>
 
-          {/* Danh sách tài khoản thử nghiệm nhanh trong CSDL */}
-          <div className="pt-2 border-t border-slate-100">
-            <div className="text-[11.5px] font-semibold uppercase text-slate-400 mb-2">
-              Tài khoản mẫu trong CSDL MySQL (Bấm để thử ngay):
-            </div>
-            <div className="grid grid-cols-2 gap-2 text-[12px]">
-              <button
-                type="button"
-                onClick={() => handleEmailLogin('mnlong@tdu.edu.vn')}
-                className="p-2 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50 text-left transition-colors cursor-pointer"
-              >
-                <div className="font-semibold text-slate-800 truncate">Mai Như Long</div>
-                <div className="text-[11px] text-slate-500 font-mono">Quản trị hệ thống</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleEmailLogin('nvhoa@tdu.edu.vn')}
-                className="p-2 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50 text-left transition-colors cursor-pointer"
-              >
-                <div className="font-semibold text-slate-800 truncate">TS. Nguyễn Văn Hòa</div>
-                <div className="text-[11px] text-slate-500 font-mono">Phòng Đào tạo</div>
-              </button>
-            </div>
-          </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleEmailLogin(emailInput);
+                    }}
+                    className="space-y-3"
+                  >
+                    <div>
+                      <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">
+                        Email Cán bộ / Giảng viên TDU
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="email"
+                          required
+                          placeholder="ví dụ: mnlong@tdu.edu.vn"
+                          value={emailInput}
+                          onChange={(e) => setEmailInput(e.target.value)}
+                          className="w-full h-10 pl-10 pr-3.5 bg-slate-50 border border-slate-300 rounded-xl text-[13px] text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isLoading}
+                      className="w-full h-10 rounded-xl bg-[#005325] hover:bg-[#00421e] disabled:opacity-50 text-white font-medium text-[13px] flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-colors"
+                    >
+                      <LogIn className="w-4 h-4" />
+                      <span>{isLoading ? 'Đang xác thực...' : 'Xác thực & Đăng nhập'}</span>
+                    </button>
+                  </form>
+                </>
+              )}
         </div>
 
         {/* Modal Footer */}

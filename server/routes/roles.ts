@@ -1,14 +1,52 @@
 import { Router, Request, Response } from 'express';
 import { pool } from '../db.js';
+import { ALL_CANONICAL_PERMISSION_SET, ALL_PERMISSION_ITEMS } from '../../src/data/permissionCatalog.js';
+import { requireAuthPermission } from '../middleware/auth.js';
 
 const router = Router();
+
+let permissionsSeeded = false;
+async function ensurePermissionsSeeded(): Promise<void> {
+  if (permissionsSeeded) return;
+  try {
+    const [existingRows]: any = await pool.query('SELECT id, ma_quyen, ten_quyen, module, nhom_chuc_nang FROM quyen_han');
+    const existingMap = new Map<string, any>(
+      (existingRows || []).map((r: any) => [String(r.ma_quyen || '').trim(), r])
+    );
+
+    for (const item of ALL_PERMISSION_ITEMS) {
+      const found = existingMap.get(item.id);
+      if (!found) {
+        await pool.query(
+          'INSERT INTO quyen_han (ma_quyen, ten_quyen, module, nhom_chuc_nang) VALUES (?, ?, ?, ?)',
+          [item.id, item.label, item.dbModule, item.dbGroup]
+        );
+      } else if (
+        found.ten_quyen !== item.label ||
+        found.module !== item.dbModule ||
+        found.nhom_chuc_nang !== item.dbGroup
+      ) {
+        await pool.query(
+          'UPDATE quyen_han SET ten_quyen = ?, module = ?, nhom_chuc_nang = ? WHERE id = ?',
+          [item.label, item.dbModule, item.dbGroup, found.id]
+        );
+      }
+    }
+    permissionsSeeded = true;
+  } catch (err: any) {
+    console.warn('Không thể đồng bộ bảng quyen_han:', err?.message || err);
+  }
+}
 
 // 1. Lấy danh sách các vai trò kèm thành viên và quyền hạn
 router.get('/', async (_req: Request, res: Response) => {
   try {
+    await ensurePermissionsSeeded();
     const [roles]: any = await pool.query('SELECT * FROM vai_tro ORDER BY id ASC');
     const [allQuyen]: any = await pool.query('SELECT ma_quyen FROM quyen_han');
-    const allPermCodes: string[] = allQuyen.map((q: any) => q.ma_quyen);
+    const allPermCodes: string[] = (allQuyen || [])
+      .map((q: any) => String(q.ma_quyen || '').trim())
+      .filter((code: string) => ALL_CANONICAL_PERMISSION_SET.has(code));
 
     const result = [];
     for (const r of roles) {
@@ -31,7 +69,9 @@ router.get('/', async (_req: Request, res: Response) => {
         [r.id]
       );
 
-      const enabledList: string[] = perms.map((p: any) => p.ma_quyen);
+      const enabledList: string[] = (perms || [])
+        .map((p: any) => String(p.ma_quyen || '').trim())
+        .filter((code: string) => ALL_CANONICAL_PERMISSION_SET.has(code));
       const disabledList: string[] = allPermCodes.filter((c: string) => !enabledList.includes(c));
 
       result.push({
@@ -51,6 +91,7 @@ router.get('/', async (_req: Request, res: Response) => {
         })),
         enabledPermissions: enabledList,
         disabledPermissions: disabledList,
+        hasSavedPermissions: enabledList.length > 0,
       });
     }
 
@@ -61,7 +102,7 @@ router.get('/', async (_req: Request, res: Response) => {
 });
 
 // 2. Thêm cán bộ vào vai trò
-router.post('/:roleId/members', async (req: Request, res: Response) => {
+router.post('/:roleId/members', requireAuthPermission('ht_pq_them_thanh_vien'), async (req: Request, res: Response) => {
   try {
     const { roleId } = req.params;
     const { userIds, members } = req.body;
@@ -129,6 +170,24 @@ router.post('/:roleId/members', async (req: Request, res: Response) => {
 
       if (u.length > 0) {
         resolvedUserId = u[0].id;
+      } else if (typeof item === 'object' && (item.email || item.code) && item.name) {
+        // Tự động tạo bản ghi nguoi_dung nếu cán bộ mới chỉ có trong danh mục 245 nhân sự mà chưa đăng nhập lần nào
+        let resolvedDonViId = 1;
+        if (item.unit) {
+          const [dvRows]: any = await pool.query(
+            'SELECT id FROM don_vi WHERE LOWER(ten_don_vi) = LOWER(?) LIMIT 1',
+            [String(item.unit).trim()]
+          );
+          if (dvRows && dvRows.length > 0) resolvedDonViId = Number(dvRows[0].id);
+        }
+        const safeCode = String(item.code || `TDU${Math.floor(10000 + Math.random() * 90000)}`).trim();
+        const safeEmail = String(item.email || `${safeCode.toLowerCase()}@tdu.edu.vn`).trim().toLowerCase();
+        const [insUser]: any = await pool.query(
+          `INSERT INTO nguoi_dung (ma_nhan_su, ho_ten, email, chuc_vu, don_vi_id, sso_provider, trang_thai)
+           VALUES (?, ?, ?, ?, ?, 'LOCAL', 'HOAT_DONG')`,
+          [safeCode, String(item.name).trim(), safeEmail, String(item.chucVu || 'Cán bộ').trim(), resolvedDonViId]
+        );
+        resolvedUserId = Number(insUser.insertId);
       }
 
       if (resolvedUserId) {
@@ -153,7 +212,7 @@ router.post('/:roleId/members', async (req: Request, res: Response) => {
 });
 
 // 3. Xóa cán bộ khỏi vai trò
-router.delete('/:roleId/members/:userId', async (req: Request, res: Response) => {
+router.delete('/:roleId/members/:userId', requireAuthPermission('ht_pq_xoa_thanh_vien'), async (req: Request, res: Response) => {
   try {
     const { roleId, userId } = req.params;
 
@@ -227,7 +286,7 @@ async function resolveRoleId(roleId: string): Promise<number | null> {
 }
 
 // 4. Tạo mới một nhóm vai trò
-router.post('/', async (req: Request, res: Response) => {
+router.post('/', requireAuthPermission('ht_pq_tao_vai_tro'), async (req: Request, res: Response) => {
   try {
     const { name, code, description, dotColor } = req.body;
     if (!name || !name.trim()) {
@@ -274,7 +333,7 @@ router.post('/', async (req: Request, res: Response) => {
 });
 
 // 5. Cập nhật thông tin nhóm vai trò
-router.put('/:id', async (req: Request, res: Response) => {
+router.put('/:id', requireAuthPermission('ht_pq_tao_vai_tro'), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { name, code, description, dotColor } = req.body;
@@ -314,7 +373,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 });
 
 // 6. Xóa nhóm vai trò
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', requireAuthPermission('ht_pq_tao_vai_tro'), async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const targetId = await resolveRoleId(id);
@@ -344,9 +403,11 @@ router.delete('/:id', async (req: Request, res: Response) => {
   }
 });
 
-// 7. Cập nhật danh sách quyền hạn đã gán cho vai trò (Lưu phân quyền)
-router.put('/:id/permissions', async (req: Request, res: Response) => {
+// 7. Cập nhật danh sách quyền hạn đã gán cho vai trò (Lưu phân quyền trong transaction)
+router.put('/:id/permissions', requireAuthPermission('ht_pq_gan_quyen'), async (req: Request, res: Response) => {
+  const conn = await pool.getConnection();
   try {
+    await ensurePermissionsSeeded();
     const { id } = req.params;
     const { enabledPermissions } = req.body;
     const targetId = await resolveRoleId(id);
@@ -358,35 +419,46 @@ router.put('/:id/permissions', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Danh sách quyền không hợp lệ!' });
     }
 
+    await conn.beginTransaction();
+
     // 1. Xóa toàn bộ quyền hiện tại của vai trò
-    await pool.query('DELETE FROM vai_tro_quyen WHERE vai_tro_id = ?', [targetId]);
+    await conn.query('DELETE FROM vai_tro_quyen WHERE vai_tro_id = ?', [targetId]);
 
     // 2. Tra cứu ID các quyền hạn từ bảng quyen_han và chèn mới
-    if (enabledPermissions.length > 0) {
-      const [allPerms]: any = await pool.query(
+    let savedCount = 0;
+    const cleanCodes = Array.from(new Set(enabledPermissions.map((c: any) => String(c || '').trim()).filter(Boolean)));
+    if (cleanCodes.length > 0) {
+      const [allPerms]: any = await conn.query(
         'SELECT id, ma_quyen FROM quyen_han WHERE ma_quyen IN (?)',
-        [enabledPermissions]
+        [cleanCodes]
       );
       if (allPerms.length > 0) {
         const insertValues = allPerms.map((p: any) => [targetId, p.id]);
-        await pool.query(
+        await conn.query(
           'INSERT IGNORE INTO vai_tro_quyen (vai_tro_id, quyen_han_id) VALUES ?',
           [insertValues]
         );
+        savedCount = insertValues.length;
       }
     }
 
+    await conn.commit();
+
     return res.json({
       success: true,
-      message: `Đã lưu thành công ${enabledPermissions.length} quyền hạn cho vai trò vào CSDL!`,
+      savedCount,
+      message: `Đã lưu thành công ${savedCount} quyền hạn cho vai trò vào CSDL!`,
     });
   } catch (error: any) {
+    await conn.rollback().catch(() => {});
     return res.status(500).json({ success: false, message: 'Lỗi lưu phân quyền', error: error.message });
+  } finally {
+    conn.release();
   }
 });
 
 // 8. Import vai trò hàng loạt từ Excel / JSON
-router.post('/import', async (req: Request, res: Response) => {
+router.post('/import', requireAuthPermission('ht_pq_tao_vai_tro'), async (req: Request, res: Response) => {
   try {
     const { roles } = req.body;
     if (!Array.isArray(roles) || roles.length === 0) {
